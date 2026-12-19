@@ -1,0 +1,174 @@
+name: Upload to Yak
+
+# Builds the plug-in for every Rhino generation and uploads yak distributions to
+# the Rhino package server. Modeled on the SmartHopper yak pipeline.
+#
+# Prerequisites:
+# - A YAK_AUTH_TOKEN repository secret. To obtain one:
+#   1. Install the Yak CLI: https://developer.rhino3d.com/guides/yak/yak-cli-reference/
+#   2. Run: yak login --ci
+#   3. Add the displayed token as a repository secret named YAK_AUTH_TOKEN
+#
+# The plug-in is pure managed IL, so a single Windows runner can build every
+# target framework; no native compilation step is needed.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to upload (leave empty to use the latest release tag)'
+        required: false
+        type: string
+        default: ''
+      upload_to_yak:
+        description: 'Confirm upload to Yak?'
+        required: false
+        type: boolean
+        default: false
+      testing:
+        description: 'Upload to the test server (test.yak.rhino3d.com)?'
+        required: false
+        type: boolean
+        default: true
+
+permissions: {}
+
+jobs:
+  build-and-upload:
+    name: Build and upload yak packages
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Get latest release tag
+        id: get_latest_release
+        if: inputs.version == ''
+        shell: pwsh
+        run: |
+          $tags = git tag -l --sort=-v:refname
+          if (-not $tags) {
+            Write-Host "##[error] No tags found in the repository."
+            exit 1
+          }
+          echo "LATEST_TAG=$($tags[0])" >> $env:GITHUB_OUTPUT
+
+      - name: Set version
+        id: get_version
+        shell: pwsh
+        run: |
+          $version = "${{ inputs.version }}"
+          if ($version -eq "") { $version = "${{ steps.get_latest_release.outputs.LATEST_TAG }}" }
+          $version = $version.TrimStart('v')
+          Write-Host "Building yak packages for version: $version"
+          echo "version=$version" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build all targets (Release)
+        run: dotnet build src/ParallelProjToolkit/ParallelProjToolkit.csproj --configuration Release
+
+      - name: Download Yak CLI
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "http://files.mcneel.com/yak/tools/latest/yak.exe" -OutFile "yak.exe"
+          Write-Host "Downloaded Yak CLI"
+
+      # Distributions: each Rhino generation gets a staging folder with only its own
+      # .rhp so yak infers the correct compatibility tag per distribution:
+      #   rh67: net48        (Rhino 6 SR7 / 7, Windows + Mac)
+      #   rh8:  net7.0       (Rhino 8, Windows + Mac)
+      #   rh9:  net8.0       (Rhino 9, Windows + Mac)
+      # Windows and macOS use the same managed assemblies; separate platform builds
+      # are produced with yak build --platform win/mac.
+      - name: Stage distributions
+        shell: pwsh
+        run: |
+          $version = "${{ steps.get_version.outputs.version }}"
+          $dist = @{
+            'rh67' = 'net48'
+            'rh8'  = 'net7.0-windows'
+            'rh9'  = 'net8.0-windows'
+          }
+          foreach ($key in $dist.Keys) {
+            $tfm = $dist[$key]
+            foreach ($platform in @('win', 'mac')) {
+              $dir = "yak-stage-$key-$platform"
+              Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+              New-Item -ItemType Directory -Path $dir | Out-Null
+              Copy-Item "src/ParallelProjToolkit/bin/Release/$tfm/ParallelProjToolkit.rhp" $dir
+              Copy-Item -Path "yak-package\*" -Destination $dir -Recurse -Force
+              (Get-Content "$dir/manifest.yml") -replace '{{VERSION}}', $version | Set-Content "$dir/manifest.yml"
+            }
+          }
+
+      - name: Build yak packages
+        shell: pwsh
+        run: |
+          $packages = @()
+          foreach ($key in @('rh67', 'rh8', 'rh9')) {
+            foreach ($platform in @('win', 'mac')) {
+              $dir = "yak-stage-$key-$platform"
+              Push-Location $dir
+              ../../yak.exe build --platform $platform 2>&1 | Out-Null
+              if ($LASTEXITCODE -ne 0) {
+                Pop-Location
+                Write-Host "::error::yak build failed for $key/$platform"
+                exit 1
+              }
+              Pop-Location
+              $pkg = Get-ChildItem "$dir/*.yak" | Select-Object -First 1 -ExpandProperty FullName
+              if (-not $pkg) {
+                Write-Host "::error::No .yak produced for $key/$platform"
+                exit 1
+              }
+              Write-Host "Built: $pkg"
+              $packages += $pkg
+            }
+          }
+          ($packages -join "`n") | Out-File yak-packages.txt -Encoding utf8
+
+      - name: Upload yak artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: yak-packages
+          path: yak-stage-*/*.yak
+          if-no-files-found: error
+
+      - name: Push to yak server
+        if: inputs.upload_to_yak
+        shell: pwsh
+        run: |
+          $sourceFlag = ""
+          if ("${{ inputs.testing }}" -eq "true") {
+            $sourceFlag = "--source https://test.yak.rhino3d.com"
+            Write-Host "Uploading to TEST yak server"
+          } else {
+            Write-Host "Uploading to PRODUCTION yak server"
+          }
+          $exe = Join-Path $PWD 'yak.exe'
+          foreach ($line in Get-Content yak-packages.txt) {
+            $filePath = $line.Trim()
+            if (-not $filePath) { continue }
+            Write-Host "Pushing: $filePath"
+            $yakArgs = @('push')
+            if ($sourceFlag) { $yakArgs += $sourceFlag.Split(' ') }
+            $yakArgs += $filePath
+            & $exe @yakArgs
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "::error::Failed to push $filePath"
+              exit 1
+            }
+          }
+          Write-Host "All distributions uploaded."
+        env:
+          YAK_TOKEN: ${{ secrets.YAK_AUTH_TOKEN }}

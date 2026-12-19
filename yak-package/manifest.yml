@@ -1,0 +1,27 @@
+# Package manifest for the Rhino3D View Parallel Projection Toolkit Yak package.
+# {{VERSION}} is replaced by the release workflow.
+name: ParallelProjToolkit
+version: {{VERSION}}
+description: >
+  Customizable parallel projections for Rhino viewports: axonometric (isometric,
+  dimetric, trimetric) and oblique (cavalier, cabinet, military, DIN-5, Egyptian)
+  presets plus fully custom projections defined by per-axis sheet angles and
+  reduction coefficients, with an interactive axis editor panel and hidden-line
+  (Make2D) output. Non-destructive: geometry is never modified.
+authors:
+  - architects-toolkit contributors
+url: https://github.com/architects-toolkit/Rhino3D-ViewParallelProjToolkit
+keywords:
+  - projection
+  - axonometric
+  - isometric
+  - dimetric
+  - trimetric
+  - oblique
+  - cavalier
+  - cabinet
+  - military
+  - architecture
+  - drafting
+  - make2d
+icon: icon.png

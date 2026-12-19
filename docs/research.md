@@ -60,13 +60,10 @@ Oblique projections (cavalier, cabinet, military, DIN-5, Egyptian, and any proje
 
 1. **Visual-only distortion.** The shear is applied at render time; geometry is never modified (non-destructive, as desired). But because Rhino's picking/snapping math still uses the un-sheared camera, **users cannot model accurately inside a sheared viewport**. This is inherent to the technique — the obliq plug-in documents the same limitation. The intended workflow is: model in a normal viewport, use the projected viewport for visualization and output. This limitation does not apply to the pure axonometric (rotation-only) projections, which are fully modelable.
 2. **Make2D / line-drawing output** from a sheared projection requires a custom hidden-line computation applying the same affine map (obliq implements `ObliqueMake2D`). Plan this as a follow-up feature, not v1.
-3. **Viewport label menu integration** (the blue viewport title drop-down): RhinoCommon does **not** expose a public API for plug-ins to add entries to that menu. Entries in the "Set View" section of that menu are built-in named views and display modes. Feasible alternatives, in order of preference:
-   - Register projections as **named views** — these *do* appear in the viewport label menu automatically. Axonometric presets can be true named views (camera-based).
-   - Provide a plug-in **toolbar/panel with buttons** plus a Rhino command (e.g. `ParallelProjection`) — always possible.
-   - Investigate undocumented UI hooks (used by some plug-ins via `Rhino.UI` internals) as a stretch goal; do not depend on it.
+3. **Viewport label menu integration** (the blue viewport title drop-down): RhinoCommon does **not** expose a public API for plug-ins to add entries to that menu. Decision (per product owner): no named-view registration — projections live as presets in the plug-in's side panel and toolbar buttons, plus a Rhino command (e.g. `ParallelProjection`).
 4. **Interactive 2D axis editor panel:** fully feasible with Eto.Forms (cross-platform, the same UI stack SmartHopper uses) using a custom `Drawable` control with mouse drag handling, numeric angle inputs, and per-axis coefficient fields.
 5. **Both Mac and Windows** can be supported since RhinoCommon + Eto are cross-platform; CI on GitHub `windows-latest`/`macos-latest` runners can compile both.
 
 ### Summary verdict
 
-Everything requested is feasible, with two honest caveats: sheared (oblique) viewports are visualization-only (no accurate snapping/modeling inside them — inherent to Rhino's architecture, same as every existing implementation), and direct injection into the viewport label menu is not a public API, so integration there will go through named views plus our own panel/command UI.
+Everything requested is feasible, with two honest caveats: sheared (oblique) viewports are visualization-only (no accurate snapping/modeling inside them — inherent to Rhino's architecture, same as every existing implementation), and direct injection into the viewport label menu is not a public API, so integration is through our own panel, toolbar and command UI.

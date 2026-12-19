@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Check version files are in sync
+        run: node scripts/sync-version.mjs --check
+      - name: Validate changesets
+        run: pnpm changeset status --since=origin/main
+        if: github.event_name == 'pull_request'
+
+  # .NET multi-target build job (net48 / net7.0-windows / net8.0-windows on
+  # windows-latest and macos-latest) is added in phase 2 with the plug-in
+  # skeleton; see docs/implementation-plan.md.

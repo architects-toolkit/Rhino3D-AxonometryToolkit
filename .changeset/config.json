@@ -1,0 +1,17 @@
+{
+  "changelog": [
+    "@changesets/changelog-github",
+    {
+      "repo": "architects-toolkit/Rhino3D-ViewParallelProjToolkit"
+    }
+  ],
+  "commit": false,
+  "fixed": [],
+  "linked": [],
+  "access": "public",
+  "baseBranch": "main",
+  "changedFilePatterns": ["**"],
+  "format": "auto",
+  "updateInternalDependencies": "patch",
+  "ignore": []
+}

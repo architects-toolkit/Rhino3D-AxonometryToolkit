@@ -2,7 +2,7 @@
   "changelog": [
     "@changesets/changelog-github",
     {
-      "repo": "architects-toolkit/Rhino3D-ViewParallelProjToolkit"
+      "repo": "architects-toolkit/Rhino3D-AxonometryToolkit"
     }
   ],
   "commit": false,

@@ -1,7 +1,12 @@
 // Syncs the changesets-managed version from package.json into the .NET
-// versioning files (Directory.Build.props and, once present, the yak
-// manifest.yml). Run by the changesets version workflow; also used by CI
-// with --check to fail when the files drift apart.
+// versioning file (Directory.Build.props). Run by the changesets version
+// workflow; also used by CI with --check to fail when the files drift apart.
+//
+// The yak package manifest is deliberately NOT synced: yak-package/manifest.yml
+// is a template whose {{VERSION}} placeholder is substituted at packaging time
+// by the release-yak workflow, using the release tag as the version source.
+// Writing a literal version into the template would break that substitution
+// contract, so --check instead verifies the placeholder stays intact.
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 
 const version = JSON.parse(readFileSync('package.json', 'utf8')).version;
@@ -41,11 +46,21 @@ syncFile(
   'Directory.Build.props Version',
 );
 
-syncFile(
-  'manifest.yml',
-  /^version:\s*(\S+)$/m,
-  (v) => `version: ${v}`,
-  'manifest.yml version',
-);
+// Guard the yak manifest substitution contract: the template must keep its
+// {{VERSION}} placeholder so the release-yak workflow can substitute the
+// release tag version at packaging time.
+const yakManifestPath = 'yak-package/manifest.yml';
+if (existsSync(yakManifestPath)) {
+  const manifest = readFileSync(yakManifestPath, 'utf8');
+  if (!manifest.includes('version: {{VERSION}}')) {
+    console.error(
+      `error: ${yakManifestPath} must keep the 'version: {{VERSION}}' placeholder;` +
+        ' the release-yak workflow substitutes it at packaging time',
+    );
+    failures++;
+  } else {
+    console.log('ok: yak manifest placeholder intact');
+  }
+}
 
 if (failures > 0) process.exit(1);

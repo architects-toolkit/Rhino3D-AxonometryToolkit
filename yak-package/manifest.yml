@@ -10,7 +10,7 @@ description: >
   (Make2D) output. Non-destructive: geometry is never modified.
 authors:
   - architects-toolkit contributors
-url: https://github.com/architects-toolkit/Rhino3D-ViewParallelProjToolkit
+url: https://github.com/architects-toolkit/Rhino3D-AxonometryToolkit
 keywords:
   - projection
   - axonometric

@@ -1,0 +1,175 @@
+using System;
+using Eto.Drawing;
+using Eto.Forms;
+using ParallelProjToolkit.Core;
+
+namespace ParallelProjToolkit.UI
+{
+    /// <summary>
+    /// Interactive 2D axis editor: draws the three projected axes (X red, Y green, Z blue)
+    /// as they will appear on the sheet, with length proportional to the reduction
+    /// coefficient. Dragging an axis endpoint rotates it (changes its angle); angles can
+    /// also be typed numerically in the panel — the control is two-way bound through
+    /// <see cref="Spec"/>.
+    /// Angles are measured clockwise from vertical-up (Z = 0 degrees by default), matching
+    /// the projection math core.
+    /// </summary>
+    public class AxisEditorControl : Drawable
+    {
+        private static readonly Color[] AxisColors =
+        {
+            Color.FromArgb(0xE0, 0x30, 0x30), // X red
+            Color.FromArgb(0x2A, 0xA0, 0x2A), // Y green
+            Color.FromArgb(0x30, 0x50, 0xE0), // Z blue
+        };
+        private static readonly string[] AxisNames = { "X", "Y", "Z" };
+
+        private ProjectionPreset _spec;
+        private int _dragAxis = -1;
+
+        public AxisEditorControl()
+        {
+            _spec = ProjectionPresets.Isometric.Clone();
+            _spec.Name = "Custom";
+            MinimumSize = new Size(180, 180);
+        }
+
+        /// <summary>Raised when the user drags an axis, so the panel can sync numeric inputs.</summary>
+        public event EventHandler SpecChanged;
+
+        /// <summary>The projection spec being edited. Mutated live while dragging.</summary>
+        public ProjectionPreset Spec
+        {
+            get => _spec;
+            set
+            {
+                _spec = value;
+                Invalidate();
+            }
+        }
+
+        // Accessors used by the panel for two-way binding.
+        public double GetAngle(int axis) => axis == 0 ? _spec.ThetaX : axis == 1 ? _spec.ThetaY : _spec.ThetaZ;
+        public double GetCoeff(int axis) => axis == 0 ? _spec.Kx : axis == 1 ? _spec.Ky : _spec.Kz;
+
+        public void SetAngle(int axis, double angleDeg)
+        {
+            if (axis == 0) _spec.ThetaX = angleDeg;
+            else if (axis == 1) _spec.ThetaY = angleDeg;
+            else _spec.ThetaZ = angleDeg;
+            Invalidate();
+        }
+
+        public void SetCoeff(int axis, double k)
+        {
+            if (axis == 0) _spec.Kx = k;
+            else if (axis == 1) _spec.Ky = k;
+            else _spec.Kz = k;
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            Graphics g = e.Graphics;
+            RectangleF rect = new RectangleF(Size);
+            PointF center = new PointF(rect.Width / 2f, rect.Height / 2f);
+            float radius = Math.Min(rect.Width, rect.Height) / 2f - 14f;
+
+            // Reference circle for coefficient 1.0.
+            g.DrawEllipse(new Pen(Color.FromGrayscale(0.75f), 1f),
+                center.X - radius, center.Y - radius, radius * 2, radius * 2);
+            // Vertical-up reference tick (0 degrees).
+            using (var pen = new Pen(Color.FromGrayscale(0.6f), 1f) { DashStyle = DashStyles.Dash })
+                g.DrawLine(pen, center, new PointF(center.X, center.Y - radius));
+
+            var font = new Font(SystemFont.Default, 9);
+            for (int i = 0; i < 3; i++)
+            {
+                PointF end = AxisEnd(i, center, radius);
+                g.DrawLine(new Pen(AxisColors[i], 2.5f), center, end);
+                g.FillEllipse(AxisColors[i], end.X - 4, end.Y - 4, 8, 8);
+                var labelPos = new PointF(
+                    center.X + (end.X - center.X) * 1.15f - 4,
+                    center.Y + (end.Y - center.Y) * 1.15f - 6);
+                g.DrawText(font, AxisColors[i], labelPos, AxisNames[i]);
+            }
+        }
+
+        private PointF AxisEnd(int axis, PointF center, float radius)
+        {
+            double angle = GetAngle(axis);
+            double k = GetCoeff(axis);
+            double u, v;
+            ProjectionMath.SheetDirection(angle, out u, out v);
+            // Sheet v is up; screen y is down — flip v.
+            return new PointF(
+                center.X + (float)(u * k * radius),
+                center.Y - (float)(v * k * radius));
+        }
+
+        private int HitTestAxis(PointF point)
+        {
+            RectangleF rect = new RectangleF(Size);
+            PointF center = new PointF(rect.Width / 2f, rect.Height / 2f);
+            float radius = Math.Min(rect.Width, rect.Height) / 2f - 14f;
+            int best = -1;
+            float bestDist = 12f;
+            for (int i = 0; i < 3; i++)
+            {
+                PointF end = AxisEnd(i, center, radius);
+                float d = (float)Math.Sqrt((end.X - point.X) * (end.X - point.X) + (end.Y - point.Y) * (end.Y - point.Y));
+                // Also allow grabbing along the axis line, not just the endpoint dot.
+                float along = DistanceToSegment(point, center, end);
+                float eff = Math.Min(d, along + 4f);
+                if (eff < bestDist)
+                {
+                    bestDist = eff;
+                    best = i;
+                }
+            }
+            return best;
+        }
+
+        private static float DistanceToSegment(PointF p, PointF a, PointF b)
+        {
+            float dx = b.X - a.X, dy = b.Y - a.Y;
+            float len2 = dx * dx + dy * dy;
+            if (len2 < 1e-6f)
+                return (float)Math.Sqrt((p.X - a.X) * (p.X - a.X) + (p.Y - a.Y) * (p.Y - a.Y));
+            float t = ((p.X - a.X) * dx + (p.Y - a.Y) * dy) / len2;
+            t = Math.Max(0f, Math.Min(1f, t));
+            float px = a.X + t * dx - p.X, py = a.Y + t * dy - p.Y;
+            return (float)Math.Sqrt(px * px + py * py);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            _dragAxis = HitTestAxis(e.Location);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (_dragAxis < 0)
+                return;
+            RectangleF rect = new RectangleF(Size);
+            float cx = rect.Width / 2f, cy = rect.Height / 2f;
+            double dx = e.Location.X - cx;
+            double dyUp = -(e.Location.Y - cy); // flip screen y back to sheet up
+            if (dx * dx + dyUp * dyUp < 4.0)
+                return; // too close to center, angle unstable
+            // Angle clockwise from vertical-up: atan2(u, v).
+            double angle = Math.Atan2(dx, dyUp) * 180.0 / Math.PI;
+            SetAngle(_dragAxis, angle);
+            SpecChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            _dragAxis = -1;
+        }
+    }
+}

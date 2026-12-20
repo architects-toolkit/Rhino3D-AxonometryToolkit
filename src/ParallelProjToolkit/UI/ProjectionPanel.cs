@@ -20,6 +20,9 @@ namespace ParallelProjToolkit.UI
         private readonly NumericStepper[] _angles = new NumericStepper[3];
         private readonly NumericStepper[] _coeffs = new NumericStepper[3];
         private readonly Label _status;
+        private readonly AxisEditorControl _editor = new AxisEditorControl();
+        private readonly CheckBox _liveApply = new CheckBox { Text = "Apply live while editing", Checked = false };
+        private bool _syncing;
 
         public ProjectionPanel()
         {
@@ -46,6 +49,37 @@ namespace ParallelProjToolkit.UI
                     _coeffs[i]));
             }
 
+            // Two-way binding: numeric inputs drive the editor; dragging the editor drives the inputs.
+            for (int axis = 0; axis < 3; axis++)
+            {
+                int capturedAxis = axis;
+                _angles[axis].ValueChanged += (s2, e2) =>
+                {
+                    if (_syncing) return;
+                    _syncing = true;
+                    _editor.SetAngle(capturedAxis, _angles[capturedAxis].Value);
+                    _syncing = false;
+                    ApplyLiveIfEnabled();
+                };
+                _coeffs[axis].ValueChanged += (s2, e2) =>
+                {
+                    if (_syncing) return;
+                    _syncing = true;
+                    _editor.SetCoeff(capturedAxis, _coeffs[capturedAxis].Value);
+                    _syncing = false;
+                    ApplyLiveIfEnabled();
+                };
+            }
+            SyncInputsFromEditor();
+            _editor.SpecChanged += (s2, e2) =>
+            {
+                if (_syncing) return;
+                _syncing = true;
+                SyncInputsFromEditor();
+                _syncing = false;
+                ApplyLiveIfEnabled();
+            };
+
             var applyCustom = new Button { Text = "Apply custom projection" };
             applyCustom.Click += (s, e) => ApplyToActiveView(CurrentCustomSpec());
             var clear = new Button { Text = "Clear projection (restore normal view)" };
@@ -65,6 +99,8 @@ namespace ParallelProjToolkit.UI
                     presetLayout,
                     new Label { Text = " " },
                     new Label { Text = "Custom projection", Font = new Eto.Drawing.Font(Eto.Drawing.SystemFont.Bold) },
+                    _editor,
+                    _liveApply,
                     new Label { Text = "Angles measured clockwise from vertical-up on the sheet (Z = 0° by default). Coefficient 1.0 = true length.", Wrap = WrapMode.Word },
                     grid,
                     new StackLayout
@@ -82,12 +118,7 @@ namespace ParallelProjToolkit.UI
 
         private ProjectionPreset CurrentCustomSpec()
         {
-            return new ProjectionPreset
-            {
-                Name = "Custom",
-                ThetaX = _angles[0].Value, ThetaY = _angles[1].Value, ThetaZ = _angles[2].Value,
-                Kx = _coeffs[0].Value, Ky = _coeffs[1].Value, Kz = _coeffs[2].Value,
-            };
+            return _editor.Spec.Clone();
         }
 
         private void ApplyToActiveView(ProjectionPreset preset)
@@ -107,8 +138,13 @@ namespace ParallelProjToolkit.UI
 
             if (preset.Name == "Custom")
                 return;
+            _syncing = true;
             _angles[0].Value = preset.ThetaX; _angles[1].Value = preset.ThetaY; _angles[2].Value = preset.ThetaZ;
             _coeffs[0].Value = preset.Kx; _coeffs[1].Value = preset.Ky; _coeffs[2].Value = preset.Kz;
+            ProjectionPreset editorSpec = preset.Clone();
+            editorSpec.Name = "Custom";
+            _editor.Spec = editorSpec;
+            _syncing = false;
         }
 
         private void ClearActiveView()
@@ -119,6 +155,30 @@ namespace ParallelProjToolkit.UI
                 return;
             ProjectionController.Instance.Clear(doc, view);
             _status.Text = "Projection cleared.";
+        }
+
+        private void SyncInputsFromEditor()
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                double angle = _editor.GetAngle(i);
+                // Normalize into [-180, 180] for display.
+                while (angle > 180.0) angle -= 360.0;
+                while (angle < -180.0) angle += 360.0;
+                _angles[i].Value = angle;
+                _coeffs[i].Value = _editor.GetCoeff(i);
+            }
+        }
+
+        private void ApplyLiveIfEnabled()
+        {
+            if (_liveApply.Checked != true)
+                return;
+            RhinoDoc doc = RhinoDoc.ActiveDoc;
+            RhinoView view = doc?.Views.ActiveView;
+            if (view == null)
+                return;
+            ProjectionController.Instance.Apply(doc, view, _editor.Spec);
         }
 
         private void RefreshStatus()

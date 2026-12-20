@@ -36,6 +36,7 @@ namespace ParallelProjToolkit.UI
         }
 
         private ProjectionPreset _spec;
+        private readonly bool[] _locked = { false, false, false };
         private int _dragAxis = -1;
         private AxisDragMode _dragMode = AxisDragMode.None;
 
@@ -64,11 +65,49 @@ namespace ParallelProjToolkit.UI
         public double GetAngle(int axis) => axis == 0 ? _spec.ThetaX : axis == 1 ? _spec.ThetaY : _spec.ThetaZ;
         public double GetCoeff(int axis) => axis == 0 ? _spec.Kx : axis == 1 ? _spec.Ky : _spec.Kz;
 
+        /// <summary>Whether an axis participates in the orthogonal lock.</summary>
+        public bool IsAxisLocked(int axis) => _locked[axis];
+
+        /// <summary>Sets whether an axis participates in the orthogonal lock.</summary>
+        public void SetAxisLocked(int axis, bool locked)
+        {
+            _locked[axis] = locked;
+        }
+
         public void SetAngle(int axis, double angleDeg)
         {
+            double delta = angleDeg - GetAngle(axis);
             if (axis == 0) _spec.ThetaX = angleDeg;
             else if (axis == 1) _spec.ThetaY = angleDeg;
             else _spec.ThetaZ = angleDeg;
+
+            // Orthogonal lock: rotating a locked axis rotates its locked partners rigidly,
+            // which keeps orthogonal pairs exactly orthogonal. Two-dimensional sheets cannot
+            // host three mutually orthogonal axes, so rigid rotation is the coherent rule
+            // for any number of locked axes.
+            if (delta != 0.0 && _locked[axis])
+            {
+                double[] angles = { _spec.ThetaX, _spec.ThetaY, _spec.ThetaZ };
+                AxisOrthogonalityLock.PropagateRotation(angles, _locked, axis, delta);
+                _spec.ThetaX = angles[0];
+                _spec.ThetaY = angles[1];
+                _spec.ThetaZ = angles[2];
+            }
+
+            Invalidate();
+        }
+
+        /// <summary>
+        /// Snaps one axis to the nearest exact 90-degree offset from a reference axis without
+        /// triggering lock propagation. Used when a lock checkbox is first enabled: only the
+        /// newly locked axis moves, so the constraint becomes visible immediately.
+        /// </summary>
+        public void SnapAxisOrthogonalTo(int axis, int referenceAxis)
+        {
+            double snapped = AxisOrthogonalityLock.SnapToOrthogonal(GetAngle(referenceAxis), GetAngle(axis));
+            if (axis == 0) _spec.ThetaX = snapped;
+            else if (axis == 1) _spec.ThetaY = snapped;
+            else _spec.ThetaZ = snapped;
             Invalidate();
         }
 

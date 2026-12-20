@@ -14,6 +14,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\..\src\ParallelProjToolkit\Core\AxisOrthogonalityLock.cs" Link="Core\AxisOrthogonalityLock.cs" />
     <Compile Include="..\..\src\ParallelProjToolkit\Core\Matrix4.cs" Link="Core\Matrix4.cs" />
     <Compile Include="..\..\src\ParallelProjToolkit\Core\ProjectionMath.cs" Link="Core\ProjectionMath.cs" />
     <Compile Include="..\..\src\ParallelProjToolkit\Core\ProjectionPreset.cs" Link="Core\ProjectionPreset.cs" />

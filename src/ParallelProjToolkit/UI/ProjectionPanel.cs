@@ -22,6 +22,7 @@ namespace ParallelProjToolkit.UI
 
         private readonly NumericStepper[] _angles = new NumericStepper[3];
         private readonly NumericStepper[] _coeffs = new NumericStepper[3];
+        private readonly CheckBox[] _orthoLocks = new CheckBox[3];
         private readonly Label _status;
         private readonly AxisEditorControl _editor = new AxisEditorControl();
         private readonly CheckBox _liveApply = new CheckBox { Text = "Apply live while editing", Checked = false };
@@ -90,6 +91,8 @@ namespace ParallelProjToolkit.UI
                     if (_syncing) return;
                     _syncing = true;
                     _editor.SetAngle(capturedAxis, _angles[capturedAxis].Value);
+                    // Lock propagation may have rotated partner axes — re-sync their inputs.
+                    SyncInputsFromEditor();
                     _syncing = false;
                     ApplyLiveIfEnabled();
                 };
@@ -111,6 +114,42 @@ namespace ParallelProjToolkit.UI
                 _syncing = false;
                 ApplyLiveIfEnabled();
             };
+
+            // Orthogonal lock checkboxes: locked axes rotate rigidly together so orthogonal
+            // pairs stay exactly orthogonal while dragging or editing angles.
+            string[] lockNames = { "X", "Y", "Z" };
+            var lockLayout = new StackLayout { Orientation = Orientation.Horizontal, Spacing = 6 };
+            lockLayout.Items.Add(new Label { Text = "Lock orthogonal:", VerticalAlignment = VerticalAlignment.Center });
+            for (int i = 0; i < 3; i++)
+            {
+                int capturedAxis = i;
+                _orthoLocks[i] = new CheckBox { Text = lockNames[i], Checked = false };
+                _orthoLocks[i].CheckedChanged += (s2, e2) =>
+                {
+                    if (_syncing) return;
+                    bool isChecked = _orthoLocks[capturedAxis].Checked == true;
+                    _syncing = true;
+                    if (isChecked)
+                    {
+                        // Snap to the nearest exact 90-degree offset from the first other
+                        // locked axis so the constraint is visible immediately. Only the
+                        // newly locked axis moves; the reference frame stays untouched.
+                        for (int other = 0; other < 3; other++)
+                        {
+                            if (other != capturedAxis && _orthoLocks[other].Checked == true)
+                            {
+                                _editor.SnapAxisOrthogonalTo(capturedAxis, other);
+                                break;
+                            }
+                        }
+                    }
+                    _editor.SetAxisLocked(capturedAxis, isChecked);
+                    SyncInputsFromEditor();
+                    _syncing = false;
+                    ApplyLiveIfEnabled();
+                };
+                lockLayout.Items.Add(_orthoLocks[capturedAxis]);
+            }
 
             var applyCustom = new Button { Text = "Apply custom projection" };
             applyCustom.Click += (s, e) => ApplyToActiveView(CurrentCustomSpec());
@@ -138,6 +177,7 @@ namespace ParallelProjToolkit.UI
                         new Label { Text = " " },
                         new Label { Text = "Custom projection", Font = new Eto.Drawing.Font(Eto.Drawing.SystemFont.Bold) },
                         _editor,
+                        lockLayout,
                         _liveApply,
                         new Label { Text = "Angles measured clockwise from vertical-up on the sheet (Z = 0° by default). Coefficient 1.0 = true length.", Wrap = WrapMode.Word },
                         grid,
@@ -191,6 +231,15 @@ namespace ParallelProjToolkit.UI
             ProjectionPreset editorSpec = preset.Clone();
             editorSpec.Name = "Custom";
             _editor.Spec = editorSpec;
+            // Presets with an undistorted plane have exactly orthogonal axis pairs on the
+            // sheet (cavalier/cabinet: X perpendicular Z; military/Hejduk: X perpendicular Y).
+            // Auto-enable the matching lock checkboxes so the pair rotates rigidly.
+            bool[] orthogonalAxes = AxisOrthogonalityLock.DetectOrthogonalAxes(preset.ThetaX, preset.ThetaY, preset.ThetaZ);
+            for (int i = 0; i < 3; i++)
+            {
+                _orthoLocks[i].Checked = orthogonalAxes[i];
+                _editor.SetAxisLocked(i, orthogonalAxes[i]);
+            }
             _syncing = false;
         }
 

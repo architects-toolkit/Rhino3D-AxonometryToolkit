@@ -98,8 +98,12 @@ namespace AxonometryToolkit.Core
             BoundingBox focusBox = doc.Objects.BoundingBoxVisible;
             if (preset.IsShearFree)
             {
-                ProjectionConduit.Instance.ClearViewport(vp.Id, view);
                 ApplyCamera(vp, preset, focusBox);
+
+                // Camera-based projections are fully modelable, but the finite document grid
+                // still ends when zooming out past its extent. The conduit in grid-only mode
+                // covers the viewport adaptively without touching geometry or navigation.
+                ProjectionConduit.Instance.SetGridOnly(doc, view);
             }
             else
             {

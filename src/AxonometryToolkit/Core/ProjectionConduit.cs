@@ -63,6 +63,7 @@ namespace AxonometryToolkit.Core
 
             state.Active = true;
             state.Document = doc;
+            state.GridOnly = false;
             state.CanonicalProjectionTransform = ToTransform(m);
             state.ProjectionTransform = state.CanonicalProjectionTransform;
             if (!preserveViewTransform)
@@ -73,6 +74,50 @@ namespace AxonometryToolkit.Core
             // user's virtual zoom/pan is preserved.
             state.Parked = false;
             state.ParkBox = BoundingBox.Empty;
+            state.UpdateDisplayTransform();
+
+            CaptureAndSuppressNativeEnvironment(vp, state);
+
+            _states[vp.Id] = state;
+            Enabled = true;
+            _mouseCallback.Enabled = true;
+        }
+
+        /// <summary>
+        /// Enables the conduit in grid-only mode for a camera-based (shear-free) projection.
+        /// The real camera already produces the projection, so no model transform is ever
+        /// pushed and navigation stays fully native; the conduit only replaces the finite
+        /// document grid and axes with viewport-covering adaptive equivalents. Because the
+        /// rendered geometry is untransformed, snapping and modeling remain accurate and no
+        /// visual-only chrome is shown.
+        /// </summary>
+        /// <param name="doc">Document that owns the viewport.</param>
+        /// <param name="view">View whose active viewport receives the grid coverage.</param>
+        public void SetGridOnly(RhinoDoc doc, RhinoView view)
+        {
+            if (doc == null || view == null)
+                return;
+
+            RhinoViewport vp = view.ActiveViewport;
+            if (vp == null)
+                return;
+
+            ProjectedViewportState state;
+            bool isNew = !_states.TryGetValue(vp.Id, out state);
+            if (isNew)
+                state = new ProjectedViewportState(vp.Id);
+
+            state.Active = true;
+            state.Document = doc;
+            state.GridOnly = true;
+            state.CanonicalProjectionTransform = Transform.Identity;
+            state.ProjectionTransform = Transform.Identity;
+            state.ViewTransform = Transform.Identity;
+            state.Parked = false;
+            state.ParkBox = BoundingBox.Empty;
+            state.CameraIsVirtual = false;
+            state.NavigationGestureActive = false;
+            state.DisposeVirtualCamera();
             state.UpdateDisplayTransform();
 
             CaptureAndSuppressNativeEnvironment(vp, state);
@@ -124,6 +169,11 @@ namespace AxonometryToolkit.Core
             if (!TryGetState(viewport, out state) || viewport.Size.Width <= 0 || viewport.Size.Height <= 0)
                 return false;
 
+            // Grid-only viewports never push the view transform, so virtual panning would be
+            // invisible; callers must fall back to panning the real camera instead.
+            if (state.GridOnly)
+                return false;
+
             double left;
             double right;
             double bottom;
@@ -158,7 +208,7 @@ namespace AxonometryToolkit.Core
             Transform view = state.ViewTransform;
             return string.Format(
                 System.Globalization.CultureInfo.InvariantCulture,
-                "SavedGrid={0} SavedAxes={1} SavedWorldAxes={2} FrameDrawGrid={3} FrameDrawAxes={4} FrameDrawZAxis={5} Parked={6} ViewTransform=[[{7:G6},{8:G6},{9:G6},{10:G6}],[{11:G6},{12:G6},{13:G6},{14:G6}],[{15:G6},{16:G6},{17:G6},{18:G6}]]",
+                "SavedGrid={0} SavedAxes={1} SavedWorldAxes={2} FrameDrawGrid={3} FrameDrawAxes={4} FrameDrawZAxis={5} Parked={6} ViewTransform=[[{7:G6},{8:G6},{9:G6},{10:G6}],[{11:G6},{12:G6},{13:G6},{14:G6}],[{15:G6},{16:G6},{17:G6},{18:G6}]] GridOnly={19}",
                 state.SavedConstructionGridVisible,
                 state.SavedConstructionAxesVisible,
                 state.SavedWorldAxesVisible,
@@ -168,7 +218,8 @@ namespace AxonometryToolkit.Core
                 state.Parked,
                 view.M00, view.M01, view.M02, view.M03,
                 view.M10, view.M11, view.M12, view.M13,
-                view.M20, view.M21, view.M22, view.M23)
+                view.M20, view.M21, view.M22, view.M23,
+                state.GridOnly)
                 + string.Format(
                     System.Globalization.CultureInfo.InvariantCulture,
                     " ParkBox=({0:G6},{1:G6},{2:G6})-({3:G6},{4:G6},{5:G6})",
@@ -281,13 +332,16 @@ namespace AxonometryToolkit.Core
                 state.Document = e.RhinoDoc;
 
             BoundingBox model = e.RhinoDoc != null ? e.RhinoDoc.Objects.BoundingBoxVisible : BoundingBox.Empty;
-            bool modelEscaped = model.IsValid && (!state.ParkBox.IsValid || !state.ParkBox.Contains(model));
-            if (!state.NavigationGestureActive
-                && (!state.Parked || !CameraFrame.Of(e.Viewport).SameAs(state.ParkFrame) || modelEscaped))
-                RequestPark(state);
+            if (!state.GridOnly)
+            {
+                bool modelEscaped = model.IsValid && (!state.ParkBox.IsValid || !state.ParkBox.Contains(model));
+                if (!state.NavigationGestureActive
+                    && (!state.Parked || !CameraFrame.Of(e.Viewport).SameAs(state.ParkFrame) || modelEscaped))
+                    RequestPark(state);
 
-            if (model.IsValid)
-                NormalizeProjectionDepth(state, model);
+                if (model.IsValid)
+                    NormalizeProjectionDepth(state, model);
+            }
 
             BoundingBox bbox = e.BoundingBox;
             if (bbox.IsValid)
@@ -396,7 +450,10 @@ namespace AxonometryToolkit.Core
                 state.FrameDisplayDrawWorldAxes = attrs.DrawWorldAxes;
                 state.ForegroundDrawWorldAxes = foreground.DrawWorldAxes;
 #endif
-                foreground.DrawWorldAxes = false;
+                // Grid-only viewports are camera-accurate, so the native world-axis icon
+                // already shows the true projected orientation and must not be replaced.
+                if (!state.GridOnly)
+                    foreground.DrawWorldAxes = false;
             }
 
             // Selection highlights and selection dots are drawn after this channel and must
@@ -414,14 +471,23 @@ namespace AxonometryToolkit.Core
             // Pop the foreground push if it is still on the stack, then push fresh for
             // overlay drawing (dynamic draw, gumballs, and other feedback geometry).
             Pop(e.Display, state);
-            if (state.SavedWorldAxesVisible)
-                DrawProjectedWorldAxes(e, state);
-            DrawVisualOnlyWarning(e, state);
+            if (!state.GridOnly)
+            {
+                if (state.SavedWorldAxesVisible)
+                    DrawProjectedWorldAxes(e, state);
+                DrawVisualOnlyWarning(e, state);
+            }
+
             Push(e.Display, state);
         }
 
         private static void Push(DisplayPipeline dp, ProjectedViewportState state)
         {
+            // Grid-only viewports render through their real camera: the model transform must
+            // stay identity so geometry, snapping and modeling remain accurate.
+            if (state.GridOnly)
+                return;
+
             dp.PushModelTransform(state.DisplayTransform);
             state.PushCount++;
         }
@@ -459,7 +525,10 @@ namespace AxonometryToolkit.Core
 
             vp.ConstructionGridVisible = false;
             vp.ConstructionAxesVisible = false;
-            vp.WorldAxesVisible = false;
+
+            // The native world-axis icon is accurate for camera-based grid-only viewports, so
+            // it stays visible there; only transform-projected viewports need it replaced.
+            vp.WorldAxesVisible = state.GridOnly && state.SavedWorldAxesVisible;
         }
 
         private static void SuppressNativeEnvironment(
@@ -1161,7 +1230,8 @@ namespace AxonometryToolkit.Core
 
         private static void Park(ProjectedViewportState state, RhinoView view)
         {
-            if (state.NavigationGestureActive)
+            // Grid-only viewports navigate natively; parking would hijack the user's camera.
+            if (state.GridOnly || state.NavigationGestureActive)
                 return;
 
             RhinoDoc doc = state.Document;
@@ -1296,7 +1366,7 @@ namespace AxonometryToolkit.Core
             RhinoView view = e.View;
             RhinoViewport vp = view != null ? view.ActiveViewport : null;
             ProjectedViewportState state;
-            if (!TryGetState(vp, out state) || state.NavigationGestureActive)
+            if (!TryGetState(vp, out state) || state.NavigationGestureActive || state.GridOnly)
                 return;
 
             // Do not unpark the camera. Rhino's own Pan tool already navigates the parked
@@ -1411,6 +1481,13 @@ namespace AxonometryToolkit.Core
             internal Guid ViewportId { get; }
             internal RhinoDoc Document { get; set; }
             internal bool Active { get; set; }
+
+            /// <summary>
+            /// True for camera-based shear-free projections: the conduit only draws adaptive
+            /// grid/axes coverage and never pushes a model transform, parks the camera, or
+            /// shows visual-only chrome, so the viewport stays fully modelable.
+            /// </summary>
+            internal bool GridOnly { get; set; }
             internal Transform CanonicalProjectionTransform { get; set; }
             internal Transform ProjectionTransform { get; set; }
             internal Transform ViewTransform { get; set; }

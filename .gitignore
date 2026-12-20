@@ -6,3 +6,5 @@ obj/
 dist/
 *.yak
 *.rhi
+
+artifacts/

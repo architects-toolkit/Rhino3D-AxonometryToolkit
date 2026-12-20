@@ -1,9 +1,9 @@
 using System;
 using Eto.Drawing;
 using Eto.Forms;
-using ParallelProjToolkit.Core;
+using AxonometryToolkit.Core;
 
-namespace ParallelProjToolkit.UI
+namespace AxonometryToolkit.UI
 {
     /// <summary>
     /// Interactive 2D axis editor: draws the three projected axes (X red, Y green, Z blue)

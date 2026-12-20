@@ -1,6 +1,6 @@
-# Package manifest for the Rhino3D View Parallel Projection Toolkit Yak package.
+# Axonometry Toolkit yak package manifest.
 # {{VERSION}} is replaced by the release workflow.
-name: ParallelProjToolkit
+name: AxonometryToolkit
 version: {{VERSION}}
 description: >
   Customizable parallel projections for Rhino viewports: axonometric (isometric,

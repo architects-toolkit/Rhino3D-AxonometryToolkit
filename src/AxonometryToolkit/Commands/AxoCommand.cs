@@ -3,24 +3,24 @@ using Rhino.Commands;
 using Rhino.Display;
 using Rhino.Input;
 using Rhino.Input.Custom;
-using ParallelProjToolkit.Core;
+using AxonometryToolkit.Core;
 
-namespace ParallelProjToolkit.Commands
+namespace AxonometryToolkit.Commands
 {
     /// <summary>
     /// Applies a named parallel projection to the active viewport.
-    /// Usage: ParallelProjection [preset]. Interactive picking when run without arguments.
+    /// Usage: Axo [preset]. Interactive picking when run without arguments.
     /// </summary>
-    public class ParallelProjectionCommand : Command
+    public class AxoCommand : Command
     {
-        public static ParallelProjectionCommand Instance { get; private set; }
+        public static AxoCommand Instance { get; private set; }
 
-        public ParallelProjectionCommand()
+        public AxoCommand()
         {
             Instance = this;
         }
 
-        public override string EnglishName => "ParallelProjection";
+        public override string EnglishName => "Axo";
 
         protected override Result RunCommand(RhinoDoc doc, RunMode mode)
         {

@@ -1,8 +1,8 @@
 using System;
-using ParallelProjToolkit.Core;
+using AxonometryToolkit.Core;
 using Xunit;
 
-namespace ParallelProjToolkit.Tests
+namespace AxonometryToolkit.Tests
 {
     public class ProjectionMathTests
     {
@@ -258,7 +258,7 @@ namespace ParallelProjToolkit.Tests
                 Kz = 1.0,
             };
 
-            Assert.Equal("Parallel Projection", ProjectionPresets.DisplayNameFor(custom));
+            Assert.Equal("Axonometry", ProjectionPresets.DisplayNameFor(custom));
         }
 
         private static double Len(double[] v) => Math.Sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);

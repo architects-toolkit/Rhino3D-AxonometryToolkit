@@ -1,12 +1,12 @@
 using System;
 using System.Runtime.InteropServices;
 using Eto.Forms;
-using ParallelProjToolkit.Core;
+using AxonometryToolkit.Core;
 using Rhino;
 using Rhino.Display;
 using Rhino.UI;
 
-namespace ParallelProjToolkit.UI
+namespace AxonometryToolkit.UI
 {
     /// <summary>
     /// Docked side panel: preset buttons for the named projections, per-axis numeric inputs
@@ -168,7 +168,7 @@ namespace ParallelProjToolkit.UI
             var clear = new Button { Text = "Clear projection (restore normal view)" };
             clear.Click += (s, e) => ClearActiveView();
             var make2d = new Button { Text = "Generate 2D drawing (Make2D) from current projection" };
-            make2d.Click += (s2, e2) => RhinoApp.RunScript("_ParallelProjectionMake2D", false);
+            make2d.Click += (s2, e2) => RhinoApp.RunScript("_AxoMake2D", false);
             var refresh = new Button { Text = "Read active viewport state" };
             refresh.Click += (s, e) => RefreshStatus();
 
@@ -317,15 +317,15 @@ namespace ParallelProjToolkit.UI
             // unavailable in .NET Core Rhino 8/9 builds, but does not exist in the Rhino 6 SDK.
 #if NETFRAMEWORK
             Panels.RegisterPanel(
-                ParallelProjToolkitPlugin.Instance,
+                AxonometryToolkitPlugin.Instance,
                 typeof(ProjectionPanel),
-                "Parallel Projection",
+                "Axonometry",
                 null);
 #else
             Panels.RegisterPanel(
-                ParallelProjToolkitPlugin.Instance,
+                AxonometryToolkitPlugin.Instance,
                 typeof(ProjectionPanel),
-                "Parallel Projection",
+                "Axonometry",
                 typeof(ProjectionPanel).Assembly,
                 null,
                 PanelType.System);

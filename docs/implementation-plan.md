@@ -6,7 +6,7 @@ See [research.md](research.md) for the version-targeting and feasibility analysi
 
 ```
 src/
-  ParallelProjToolkit/             Single multi-targeted plug-in project (net48 / net7.0(-windows) / net8.0(-windows))
+  AxonometryToolkit/             Single multi-targeted plug-in project (net48 / net7.0(-windows) / net8.0(-windows))
     Core/
       ProjectionMath.cs            Affine 4x4 projection matrix composition (angles + reduction coefficients)
       ProjectionPreset.cs          Named projections (isometric, dimetric, trimetric, DIN-5,
@@ -17,13 +17,13 @@ src/
                                    projected grid/axis drawing, visual-only warning chrome with exit button
       ProjectionNavigation.cs      Shared viewport orbit/pan input policy for camera and conduit projections
       ProjectionMake2D.cs          Hidden-line generation through the projection matrix
-    Commands/                      ParallelProjection, ParallelProjectionPanel, ParallelProjectionMake2D
+    Commands/                      Axo, AxoPanel, AxoMake2D
                                    (+ debug-only scene/report commands, compiled out in Release)
     UI/
       ProjectionPanel.cs           Eto docked side panel (scrollable, two-column preset sections)
       AxisEditorControl.cs         Interactive 2D axis editor (drag axes, numeric angles, coefficients, orthogonal lock)
 tests/
-  ParallelProjToolkit.Tests/       Unit tests for matrix math and preset definitions (Rhino-free)
+  AxonometryToolkit.Tests/       Unit tests for matrix math and preset definitions (Rhino-free)
 ```
 
 Design decisions:
@@ -49,11 +49,11 @@ Given per-axis screen angles `θx, θy, θz` (measured from vertical, Z = 0° by
 Each phase is an independent PR against `main`; dependent phases stack.
 
 1. **Repo scaffolding** (this PR): README, license, research + plan docs, changesets release plumbing, CI workflow skeleton.
-2. **Plug-in skeleton:** multi-targeted projects, plug-in loads in Rhino 8 (dev target), `ParallelProjection` command stub, Eto docked panel with static layout. CI builds all three TFMs on Windows + macOS.
+2. **Plug-in skeleton:** multi-targeted projects, plug-in loads in Rhino 8 (dev target), `Axo` command stub, Eto docked panel with static layout. CI builds all three TFMs on Windows + macOS.
 3. **Axonometric core:** matrix math + camera-based application; preset buttons for isometric/dimetric/trimetric/DIN-5 in the side panel and a plug-in toolbar; unit tests for the math.
 4. **Oblique core:** display-conduit shear path; cavalier/cabinet/military/Hejduk presets; visual-only warning chrome in the viewport and panel. Includes a prototyping pass on the open interaction questions below (clipping planes, snapping).
 5. **Interactive axis editor:** draggable 2D axis widget, numeric inputs, per-axis coefficients, live preview; custom preset save/load.
-6. **Panel-driven Make2D:** `ParallelProjectionMake2D` hidden-line generation launched from the side panel, using the active viewport projection; output to visible/hidden layers. Because object picking is unreliable in sheared viewports, the command does not interactively prompt: it uses the current selection when one exists, otherwise all visible model objects. This replaces native Make2D for sheared views, since native Make2D only follows the viewport camera.
+6. **Panel-driven Make2D:** `AxoMake2D` hidden-line generation launched from the side panel, using the active viewport projection; output to visible/hidden layers. Because object picking is unreliable in sheared viewports, the command does not interactively prompt: it uses the current selection when one exists, otherwise all visible model objects. This replaces native Make2D for sheared views, since native Make2D only follows the viewport camera.
 7. **Yak packaging + release automation:** yak manifest, package build in release CI, push to the Rhino package server, Rhino 6/7 `net48` build verification.
 8. **Follow-ups (post-v1):** Rhino 9 WIP verification matrix; localization (Catalan/Spanish/English).
 

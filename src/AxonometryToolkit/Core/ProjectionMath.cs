@@ -1,6 +1,6 @@
 using System;
 
-namespace ParallelProjToolkit.Core
+namespace AxonometryToolkit.Core
 {
     /// <summary>
     /// Pure-math core for generalized parallel projections.

@@ -8,7 +8,7 @@ using Rhino.DocObjects;
 using Rhino.Geometry;
 using Rhino.UI;
 
-namespace ParallelProjToolkit.Core
+namespace AxonometryToolkit.Core
 {
     /// <summary>
     /// Display conduit that pushes a generalized parallel-projection transform onto the

@@ -5,7 +5,7 @@ using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Geometry;
 
-namespace ParallelProjToolkit.Core
+namespace AxonometryToolkit.Core
 {
     /// <summary>
     /// Per-viewport projection state: which preset/spec is applied and through which mechanism.

@@ -2,11 +2,11 @@
 using System;
 using System.Globalization;
 using System.IO;
-using ParallelProjToolkit.Commands;
+using AxonometryToolkit.Commands;
 using Rhino;
 using Rhino.Display;
 
-namespace ParallelProjToolkit.Core
+namespace AxonometryToolkit.Core
 {
     /// <summary>
     /// Debug-only file-driven validation harness. It intentionally exposes only deterministic
@@ -19,7 +19,7 @@ namespace ParallelProjToolkit.Core
         private static System.Timers.Timer _timer;
         private static string _lastContent;
 
-        private static string AutomationPath => Path.Combine(Path.GetTempPath(), "ParallelProjToolkit-automation.txt");
+        private static string AutomationPath => Path.Combine(Path.GetTempPath(), "AxonometryToolkit-automation.txt");
 
         /// <summary>Starts polling the automation file.</summary>
         internal static void Initialize()

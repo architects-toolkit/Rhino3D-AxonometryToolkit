@@ -1,10 +1,10 @@
 using Rhino;
 using Rhino.Commands;
-using ParallelProjToolkit.UI;
+using AxonometryToolkit.UI;
 
-namespace ParallelProjToolkit.Commands
+namespace AxonometryToolkit.Commands
 {
-    /// <summary>Opens (or focuses) the Parallel Projection side panel.</summary>
+    /// <summary>Opens (or focuses) the Axonometry side panel.</summary>
     public class ProjectionPanelCommand : Command
     {
         public static ProjectionPanelCommand Instance { get; private set; }
@@ -14,7 +14,7 @@ namespace ParallelProjToolkit.Commands
             Instance = this;
         }
 
-        public override string EnglishName => "ParallelProjectionPanel";
+        public override string EnglishName => "AxoPanel";
 
         protected override Result RunCommand(RhinoDoc doc, RunMode mode)
         {

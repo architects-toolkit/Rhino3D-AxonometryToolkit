@@ -5,11 +5,11 @@ VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{58951EBD-94E7-49DD-AA19-7FC9238D19BB}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ParallelProjToolkit", "src\ParallelProjToolkit\ParallelProjToolkit.csproj", "{E8D26B19-D024-4A46-AF9F-120B2D2F1149}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AxonometryToolkit", "src\AxonometryToolkit\AxonometryToolkit.csproj", "{E8D26B19-D024-4A46-AF9F-120B2D2F1149}"
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{97AF4818-6C25-4CF3-A611-C2E30E28519B}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ParallelProjToolkit.Tests", "tests\ParallelProjToolkit.Tests\ParallelProjToolkit.Tests.csproj", "{80FAB903-5828-4CE5-BC18-3CD344828AE2}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AxonometryToolkit.Tests", "tests\AxonometryToolkit.Tests\AxonometryToolkit.Tests.csproj", "{80FAB903-5828-4CE5-BC18-3CD344828AE2}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution

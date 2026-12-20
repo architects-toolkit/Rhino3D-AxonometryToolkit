@@ -3,7 +3,7 @@ using Rhino.Display;
 using Rhino.Geometry;
 using Rhino.UI;
 
-namespace ParallelProjToolkit.Core
+namespace AxonometryToolkit.Core
 {
     /// <summary>How an explicit orbit/rotate gesture is handled in a fixed parallel projection.</summary>
     internal enum ProjectionOrbitInputPolicy
@@ -69,7 +69,7 @@ namespace ParallelProjToolkit.Core
         private static void DebugLog(string message)
         {
             if (!string.Equals(
-                Environment.GetEnvironmentVariable("PARALLELPROJ_INPUT_DEBUG"),
+                Environment.GetEnvironmentVariable("AXONOMETRY_INPUT_DEBUG"),
                 "1",
                 StringComparison.Ordinal))
                 return;
@@ -77,7 +77,7 @@ namespace ParallelProjToolkit.Core
             try
             {
                 System.IO.File.AppendAllText(
-                    System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ParallelProjToolkit-input-debug.txt"),
+                    System.IO.Path.Combine(System.IO.Path.GetTempPath(), "AxonometryToolkit-input-debug.txt"),
                     DateTime.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture) + " " + message + "\n");
             }
             catch (System.IO.IOException)

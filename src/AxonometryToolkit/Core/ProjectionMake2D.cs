@@ -6,7 +6,7 @@ using Rhino;
 using Rhino.DocObjects;
 using Rhino.Geometry;
 
-namespace ParallelProjToolkit.Core
+namespace AxonometryToolkit.Core
 {
     /// <summary>
     /// Hidden-line drawing generation for arbitrary parallel projections.
@@ -21,14 +21,14 @@ namespace ParallelProjToolkit.Core
     ///
     /// Geometry is never modified in the document; transformed copies are discarded after
     /// the computation. Output curves are flattened onto the world XY plane in sheet
-    /// coordinates, on "ParallelProjMake2D::Visible" / "::Hidden" layers.
+    /// coordinates, on "AxoMake2D::Visible" / "::Hidden" layers.
     ///
     /// Only compiled for Rhino 8/9 (.NET Core) targets: HiddenLineDrawing does not exist
     /// in the Rhino 6 SDK used for the net48 build.
     /// </summary>
     public static class ProjectionMake2D
     {
-        public const string ParentLayer = "ParallelProjMake2D";
+        public const string ParentLayer = "AxoMake2D";
 
         public sealed class Make2DResult
         {

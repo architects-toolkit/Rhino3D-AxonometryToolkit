@@ -1,7 +1,7 @@
-using ParallelProjToolkit.Core;
+using AxonometryToolkit.Core;
 using Xunit;
 
-namespace ParallelProjToolkit.Tests
+namespace AxonometryToolkit.Tests
 {
     public class AxisOrthogonalityLockTests
     {

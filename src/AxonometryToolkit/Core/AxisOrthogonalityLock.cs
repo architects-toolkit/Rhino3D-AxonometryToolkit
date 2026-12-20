@@ -1,6 +1,6 @@
 using System;
 
-namespace ParallelProjToolkit.Core
+namespace AxonometryToolkit.Core
 {
     /// <summary>
     /// Orthogonal axis-lock math for the panel axis editor. Two axes are orthogonal when their

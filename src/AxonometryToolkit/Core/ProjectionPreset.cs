@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 
-namespace ParallelProjToolkit.Core
+namespace AxonometryToolkit.Core
 {
     /// <summary>
     /// A named or custom projection spec: per-axis sheet angles (degrees, clockwise from
@@ -147,7 +147,7 @@ namespace ParallelProjToolkit.Core
         public static string DisplayNameFor(ProjectionPreset preset)
         {
             if (preset == null)
-                return "Parallel Projection";
+                return "Axonometry";
 
             foreach (ProjectionPreset named in All)
             {
@@ -164,7 +164,7 @@ namespace ParallelProjToolkit.Core
                 && !string.Equals(preset.Name, "Custom", System.StringComparison.OrdinalIgnoreCase))
                 return preset.Name;
 
-            return "Parallel Projection";
+            return "Axonometry";
         }
 
         private static bool AnglesEquivalent(double a, double b)

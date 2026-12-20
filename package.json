@@ -1,5 +1,5 @@
 {
-  "name": "rhino3d-viewparallelprojtoolkit",
+  "name": "axonometrytoolkit",
   "version": "0.0.0",
   "private": true,
   "description": "Rhino plug-in for customizable parallel projections (axonometric and oblique) in viewports",

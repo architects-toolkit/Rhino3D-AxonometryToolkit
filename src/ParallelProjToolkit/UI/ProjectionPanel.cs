@@ -1,9 +1,10 @@
 using System;
+using System.Runtime.InteropServices;
 using Eto.Forms;
+using ParallelProjToolkit.Core;
 using Rhino;
 using Rhino.Display;
 using Rhino.UI;
-using ParallelProjToolkit.Core;
 
 namespace ParallelProjToolkit.UI
 {
@@ -13,9 +14,11 @@ namespace ParallelProjToolkit.UI
     /// The interactive draggable axis editor is added in a later phase; the numeric inputs
     /// already define the full custom-projection space.
     /// </summary>
+    [Guid(PanelGuidString)]
     public class ProjectionPanel : Panel
     {
-        public static readonly Guid PanelId = new Guid("A7CF61E3-5A5E-4F3E-9D4B-3A6C1F2E8B01");
+        private const string PanelGuidString = "A7CF61E3-5A5E-4F3E-9D4B-3A6C1F2E8B01";
+        public static readonly Guid PanelId = new Guid(PanelGuidString);
 
         private readonly NumericStepper[] _angles = new NumericStepper[3];
         private readonly NumericStepper[] _coeffs = new NumericStepper[3];
@@ -26,21 +29,50 @@ namespace ParallelProjToolkit.UI
 
         public ProjectionPanel()
         {
-            var presetLayout = new StackLayout { Spacing = 4 };
-            foreach (ProjectionPreset preset in ProjectionPresets.All)
+            var orthographicPresetLayout = new StackLayout { Spacing = 4 };
+            var obliquePresetLayout = new StackLayout { Spacing = 4 };
+            AddPresetButton(orthographicPresetLayout, ProjectionPresets.Isometric);
+            AddPresetButton(orthographicPresetLayout, ProjectionPresets.Dimetric);
+            AddPresetButton(orthographicPresetLayout, ProjectionPresets.Trimetric);
+            AddPresetButton(orthographicPresetLayout, ProjectionPresets.Din5);
+            AddPresetButton(obliquePresetLayout, ProjectionPresets.Cavalier);
+            AddPresetButton(obliquePresetLayout, ProjectionPresets.Cabinet);
+            AddPresetButton(obliquePresetLayout, ProjectionPresets.Military);
+            AddPresetButton(obliquePresetLayout, ProjectionPresets.Hejduk);
+
+            var presetLayout = new StackLayout
             {
-                var button = new Button { Text = preset.Name };
-                ProjectionPreset captured = preset;
-                button.Click += (s, e) => ApplyToActiveView(captured);
-                presetLayout.Items.Add(button);
-            }
+                Orientation = Orientation.Horizontal,
+                Spacing = 10,
+                Items =
+                {
+                    new StackLayout
+                    {
+                        Spacing = 4,
+                        Items =
+                        {
+                            new Label { Text = "Orthographic", Font = new Eto.Drawing.Font(Eto.Drawing.SystemFont.Bold) },
+                            orthographicPresetLayout,
+                        },
+                    },
+                    new StackLayout
+                    {
+                        Spacing = 4,
+                        Items =
+                        {
+                            new Label { Text = "Oblique", Font = new Eto.Drawing.Font(Eto.Drawing.SystemFont.Bold) },
+                            obliquePresetLayout,
+                        },
+                    },
+                },
+            };
 
             var grid = new TableLayout { Spacing = new Eto.Drawing.Size(6, 4) };
             string[] axisNames = { "X (red)", "Y (green)", "Z (blue)" };
             for (int i = 0; i < 3; i++)
             {
-                _angles[i] = new NumericStepper { MinValue = -360, MaxValue = 360, Value = i == 2 ? 0 : 90, DecimalPlaces = 2 };
-                _coeffs[i] = new NumericStepper { MinValue = 0.01, MaxValue = 10, Value = 1.0, DecimalPlaces = 3, Increment = 0.05 };
+                _angles[i] = new NumericStepper { MinValue = -360, MaxValue = 360, Value = i == 2 ? 0 : 90, DecimalPlaces = 6 };
+                _coeffs[i] = new NumericStepper { MinValue = 0.01, MaxValue = 10, Value = 1.0, DecimalPlaces = 6, Increment = 0.05 };
                 grid.Rows.Add(new TableRow(
                     new Label { Text = axisNames[i], VerticalAlignment = VerticalAlignment.Center },
                     new Label { Text = "Angle°", VerticalAlignment = VerticalAlignment.Center },
@@ -91,32 +123,44 @@ namespace ParallelProjToolkit.UI
 
             _status = new Label { Text = "No projection applied.", Wrap = WrapMode.Word };
 
-            Content = new StackLayout
+            Content = new Scrollable
             {
-                Padding = 8,
-                Spacing = 8,
-                Items =
+                ExpandContentWidth = true,
+                ExpandContentHeight = true,
+                Content = new StackLayout
                 {
-                    new Label { Text = "Named projections", Font = new Eto.Drawing.Font(Eto.Drawing.SystemFont.Bold) },
-                    presetLayout,
-                    new Label { Text = " " },
-                    new Label { Text = "Custom projection", Font = new Eto.Drawing.Font(Eto.Drawing.SystemFont.Bold) },
-                    _editor,
-                    _liveApply,
-                    new Label { Text = "Angles measured clockwise from vertical-up on the sheet (Z = 0° by default). Coefficient 1.0 = true length.", Wrap = WrapMode.Word },
-                    grid,
-                    new StackLayout
+                    Padding = 8,
+                    Spacing = 8,
+                    Items =
                     {
-                        Orientation = Orientation.Horizontal,
-                        Spacing = 6,
-                        Items = { applyCustom, clear },
+                        new Label { Text = "Projection presets", Font = new Eto.Drawing.Font(Eto.Drawing.SystemFont.Bold) },
+                        presetLayout,
+                        new Label { Text = " " },
+                        new Label { Text = "Custom projection", Font = new Eto.Drawing.Font(Eto.Drawing.SystemFont.Bold) },
+                        _editor,
+                        _liveApply,
+                        new Label { Text = "Angles measured clockwise from vertical-up on the sheet (Z = 0° by default). Coefficient 1.0 = true length.", Wrap = WrapMode.Word },
+                        grid,
+                        new StackLayout
+                        {
+                            Orientation = Orientation.Horizontal,
+                            Spacing = 6,
+                            Items = { applyCustom, clear },
+                        },
+                        make2d,
+                        refresh,
+                        new Label { Text = " " },
+                        _status,
                     },
-                    make2d,
-                    refresh,
-                    new Label { Text = " " },
-                    _status,
                 },
             };
+        }
+
+        private void AddPresetButton(StackLayout layout, ProjectionPreset preset)
+        {
+            var button = new Button { Text = preset.Name };
+            button.Click += (s, e) => ApplyToActiveView(preset);
+            layout.Items.Add(button);
         }
 
         private ProjectionPreset CurrentCustomSpec()

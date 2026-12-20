@@ -1,7 +1,7 @@
-using Rhino;
-using Rhino.PlugIns;
 using ParallelProjToolkit.Core;
 using ParallelProjToolkit.UI;
+using Rhino;
+using Rhino.PlugIns;
 
 namespace ParallelProjToolkit
 {
@@ -19,12 +19,14 @@ namespace ParallelProjToolkit
 
         protected override void OnShutdown()
         {
+            ProjectionNavigation.Shutdown();
             ProjectionConduit.Instance.Enabled = false;
             base.OnShutdown();
         }
 
         protected override LoadReturnCode OnLoad(ref string errorMessage)
         {
+            ProjectionNavigation.Initialize();
             ProjectionPanel.Register();
             return base.OnLoad(ref errorMessage);
         }

@@ -123,9 +123,38 @@ namespace ParallelProjToolkit.Tests
             Assert.Equal(97.1807557814583, din.ThetaX, 8);
             Assert.Equal(48.5903778907291, din.ThetaY, 8);
             Assert.Equal(0.0, din.ThetaZ, 8);
-            Assert.Equal(2.0 * Math.Sqrt(2.0) / 3.0, din.Kx, 8);
-            Assert.Equal(Math.Sqrt(2.0) / 3.0, din.Ky, 8);
-            Assert.Equal(2.0 * Math.Sqrt(2.0) / 3.0, din.Kz, 8);
+
+            // Normalized drafting coefficients: the exact 2*sqrt(2)/3 : sqrt(2)/3 ratio is
+            // exactly 2:1, so 1/0.5/1 is a uniform rescale of the same orthographic
+            // projection and the shear-free invariant is preserved.
+            Assert.Equal(1.0, din.Kx, 8);
+            Assert.Equal(0.5, din.Ky, 8);
+            Assert.Equal(1.0, din.Kz, 8);
+        }
+
+        [Fact]
+        public void Din5_NormalizedCoefficients_AreUniformRescaleOfExactGeometry()
+        {
+            ProjectionPreset din = ProjectionPresets.Din5;
+            double exactXz = 2.0 * Math.Sqrt(2.0) / 3.0;
+            double exactY = Math.Sqrt(2.0) / 3.0;
+
+            ProjectionMath.SheetRows(
+                din.ThetaX, din.ThetaY, din.ThetaZ, din.Kx, din.Ky, din.Kz,
+                out double[] normalized0, out double[] normalized1);
+            ProjectionMath.SheetRows(
+                din.ThetaX, din.ThetaY, din.ThetaZ, exactXz, exactY, exactXz,
+                out double[] exact0, out double[] exact1);
+
+            // Every sheet-row entry of the normalized form must be the exact-form entry
+            // times the single uniform factor 1/exactXz (~1.06, the factor the literature
+            // cites for the practical 1:0.5:1 drafting convention).
+            double factor = 1.0 / exactXz;
+            for (int i = 0; i < 3; i++)
+            {
+                Assert.Equal(exact0[i] * factor, normalized0[i], 8);
+                Assert.Equal(exact1[i] * factor, normalized1[i], 8);
+            }
         }
 
         [Fact]

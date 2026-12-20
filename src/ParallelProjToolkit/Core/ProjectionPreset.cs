@@ -108,15 +108,20 @@ namespace ParallelProjToolkit.Core
         public static ProjectionPreset Din5 => new ProjectionPreset
         {
             Name = "DIN-5",
-            // Exact dimetric DIN-5 geometry: X/Z reduction 2*sqrt(2)/3 and Y reduction
-            // sqrt(2)/3. The exact axis angles are acos(-1/8) and acos(-sqrt(7)/4);
+            // Exact dimetric DIN-5 geometry in the normalized drafting form endorsed by
+            // DIN 5 / ISO 5456-3 practice: the true reduction coefficients 2*sqrt(2)/3 and
+            // sqrt(2)/3 are in the exact ratio 2:1, so normalizing X/Z to 1 and Y to 0.5 is
+            // a uniform rescale of the same orthographic projection (the standard drafting
+            // convention, enlarged by the factor 1.06 cited in the literature). Uniform
+            // scaling preserves the shear-free invariant, so DIN-5 stays camera-realizable
+            // with identical axis angles; coefficients now also land exactly on the axis
+            // editor snap rings. The exact axis angles are acos(-1/8) and acos(-sqrt(7)/4);
             // the positive Y direction is reversed for the architectural sheet orientation
-            // requested for this plug-in. Despite that sign reversal, the axis line geometry
-            // remains shear-free and therefore camera-based.
+            // requested for this plug-in.
             ThetaX = 97.1807557814583, ThetaZ = 0.0, ThetaY = 48.5903778907291,
-            Kx = 2.0 * System.Math.Sqrt(2.0) / 3.0,
-            Ky = System.Math.Sqrt(2.0) / 3.0,
-            Kz = 2.0 * System.Math.Sqrt(2.0) / 3.0,
+            Kx = 1.0,
+            Ky = 0.5,
+            Kz = 1.0,
         };
 
         public static ProjectionPreset Hejduk => new ProjectionPreset

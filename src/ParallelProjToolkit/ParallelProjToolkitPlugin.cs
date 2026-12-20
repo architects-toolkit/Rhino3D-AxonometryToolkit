@@ -19,6 +19,9 @@ namespace ParallelProjToolkit
 
         protected override void OnShutdown()
         {
+#if DEBUG
+            ProjectionDebugAutomation.Shutdown();
+#endif
             ProjectionNavigation.Shutdown();
             ProjectionConduit.Instance.Enabled = false;
             base.OnShutdown();
@@ -27,6 +30,9 @@ namespace ParallelProjToolkit
         protected override LoadReturnCode OnLoad(ref string errorMessage)
         {
             ProjectionNavigation.Initialize();
+#if DEBUG
+            ProjectionDebugAutomation.Initialize();
+#endif
             ProjectionPanel.Register();
             return base.OnLoad(ref errorMessage);
         }

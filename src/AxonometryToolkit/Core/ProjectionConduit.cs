@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
+using System.IO;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
@@ -8,8 +10,70 @@ using Rhino.DocObjects;
 using Rhino.Geometry;
 using Rhino.UI;
 
-namespace ParallelProjToolkit.Core
+namespace AxonometryToolkit.Core
 {
+    /// <summary>
+    /// Debug-only per-frame pipeline diagnostics, enabled by setting the AXONOMETRY_FRAMELOG
+    /// environment variable. Writes one line per conduit channel invocation with the viewport
+    /// frustum values Rhino reports at that point in the frame, so the per-redraw near/far
+    /// re-fit behavior can be observed empirically.
+    /// </summary>
+    internal static class FrameLog
+    {
+        private static readonly string Path = System.Environment.GetEnvironmentVariable("AXONOMETRY_FRAMELOG");
+        private static int _frame;
+
+        internal static bool Active
+        {
+            get { return !string.IsNullOrEmpty(Path); }
+        }
+
+        internal static void ResetFrame()
+        {
+            _frame++;
+        }
+
+        internal static void Write(string channel, RhinoViewport vp, string extra)
+        {
+            if (!Active || vp == null)
+                return;
+
+            try
+            {
+                double left;
+                double right;
+                double bottom;
+                double top;
+                double near;
+                double far;
+                if (!vp.GetFrustum(out left, out right, out bottom, out top, out near, out far))
+                    return;
+
+                string line = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0:HH:mm:ss.fff} f{1} {2,-22} L={3:F3} R={4:F3} B={5:F3} T={6:F3} N={7:F5} F={8:F3} cam={9:F2},{10:F2},{11:F2} {12}",
+                    DateTime.Now,
+                    _frame,
+                    channel,
+                    left,
+                    right,
+                    bottom,
+                    top,
+                    near,
+                    far,
+                    vp.CameraLocation.X,
+                    vp.CameraLocation.Y,
+                    vp.CameraLocation.Z,
+                    extra);
+                File.AppendAllText(Path, line + "\n");
+            }
+            catch
+            {
+                // Diagnostics must never affect the pipeline.
+            }
+        }
+    }
+
     /// <summary>
     /// Display conduit that pushes a generalized parallel-projection transform onto the
     /// pipeline model-transform stack so geometry is drawn projected without being modified.
@@ -63,6 +127,7 @@ namespace ParallelProjToolkit.Core
 
             state.Active = true;
             state.Document = doc;
+            state.GridOnly = false;
             state.CanonicalProjectionTransform = ToTransform(m);
             state.ProjectionTransform = state.CanonicalProjectionTransform;
             if (!preserveViewTransform)
@@ -73,6 +138,50 @@ namespace ParallelProjToolkit.Core
             // user's virtual zoom/pan is preserved.
             state.Parked = false;
             state.ParkBox = BoundingBox.Empty;
+            state.UpdateDisplayTransform();
+
+            CaptureAndSuppressNativeEnvironment(vp, state);
+
+            _states[vp.Id] = state;
+            Enabled = true;
+            _mouseCallback.Enabled = true;
+        }
+
+        /// <summary>
+        /// Enables the conduit in grid-only mode for a camera-based (shear-free) projection.
+        /// The real camera already produces the projection, so no model transform is ever
+        /// pushed and navigation stays fully native; the conduit only replaces the finite
+        /// document grid and axes with viewport-covering adaptive equivalents. Because the
+        /// rendered geometry is untransformed, snapping and modeling remain accurate and no
+        /// visual-only chrome is shown.
+        /// </summary>
+        /// <param name="doc">Document that owns the viewport.</param>
+        /// <param name="view">View whose active viewport receives the grid coverage.</param>
+        public void SetGridOnly(RhinoDoc doc, RhinoView view)
+        {
+            if (doc == null || view == null)
+                return;
+
+            RhinoViewport vp = view.ActiveViewport;
+            if (vp == null)
+                return;
+
+            ProjectedViewportState state;
+            bool isNew = !_states.TryGetValue(vp.Id, out state);
+            if (isNew)
+                state = new ProjectedViewportState(vp.Id);
+
+            state.Active = true;
+            state.Document = doc;
+            state.GridOnly = true;
+            state.CanonicalProjectionTransform = Transform.Identity;
+            state.ProjectionTransform = Transform.Identity;
+            state.ViewTransform = Transform.Identity;
+            state.Parked = false;
+            state.ParkBox = BoundingBox.Empty;
+            state.CameraIsVirtual = false;
+            state.NavigationGestureActive = false;
+            state.DisposeVirtualCamera();
             state.UpdateDisplayTransform();
 
             CaptureAndSuppressNativeEnvironment(vp, state);
@@ -124,6 +233,11 @@ namespace ParallelProjToolkit.Core
             if (!TryGetState(viewport, out state) || viewport.Size.Width <= 0 || viewport.Size.Height <= 0)
                 return false;
 
+            // Grid-only viewports never push the view transform, so virtual panning would be
+            // invisible; callers must fall back to panning the real camera instead.
+            if (state.GridOnly)
+                return false;
+
             double left;
             double right;
             double bottom;
@@ -158,7 +272,7 @@ namespace ParallelProjToolkit.Core
             Transform view = state.ViewTransform;
             return string.Format(
                 System.Globalization.CultureInfo.InvariantCulture,
-                "SavedGrid={0} SavedAxes={1} SavedWorldAxes={2} FrameDrawGrid={3} FrameDrawAxes={4} FrameDrawZAxis={5} Parked={6} ViewTransform=[[{7:G6},{8:G6},{9:G6},{10:G6}],[{11:G6},{12:G6},{13:G6},{14:G6}],[{15:G6},{16:G6},{17:G6},{18:G6}]]",
+                "SavedGrid={0} SavedAxes={1} SavedWorldAxes={2} FrameDrawGrid={3} FrameDrawAxes={4} FrameDrawZAxis={5} Parked={6} ViewTransform=[[{7:G6},{8:G6},{9:G6},{10:G6}],[{11:G6},{12:G6},{13:G6},{14:G6}],[{15:G6},{16:G6},{17:G6},{18:G6}]] GridOnly={19}",
                 state.SavedConstructionGridVisible,
                 state.SavedConstructionAxesVisible,
                 state.SavedWorldAxesVisible,
@@ -168,7 +282,8 @@ namespace ParallelProjToolkit.Core
                 state.Parked,
                 view.M00, view.M01, view.M02, view.M03,
                 view.M10, view.M11, view.M12, view.M13,
-                view.M20, view.M21, view.M22, view.M23)
+                view.M20, view.M21, view.M22, view.M23,
+                state.GridOnly)
                 + string.Format(
                     System.Globalization.CultureInfo.InvariantCulture,
                     " ParkBox=({0:G6},{1:G6},{2:G6})-({3:G6},{4:G6},{5:G6})",
@@ -281,13 +396,16 @@ namespace ParallelProjToolkit.Core
                 state.Document = e.RhinoDoc;
 
             BoundingBox model = e.RhinoDoc != null ? e.RhinoDoc.Objects.BoundingBoxVisible : BoundingBox.Empty;
-            bool modelEscaped = model.IsValid && (!state.ParkBox.IsValid || !state.ParkBox.Contains(model));
-            if (!state.NavigationGestureActive
-                && (!state.Parked || !CameraFrame.Of(e.Viewport).SameAs(state.ParkFrame) || modelEscaped))
-                RequestPark(state);
+            if (!state.GridOnly)
+            {
+                bool modelEscaped = model.IsValid && (!state.ParkBox.IsValid || !state.ParkBox.Contains(model));
+                if (!state.NavigationGestureActive
+                    && (!state.Parked || !CameraFrame.Of(e.Viewport).SameAs(state.ParkFrame) || modelEscaped))
+                    RequestPark(state);
 
-            if (model.IsValid)
-                NormalizeProjectionDepth(state, model);
+                if (model.IsValid)
+                    NormalizeProjectionDepth(state, model);
+            }
 
             BoundingBox bbox = e.BoundingBox;
             if (bbox.IsValid)
@@ -295,6 +413,39 @@ namespace ParallelProjToolkit.Core
                 BoundingBox projected = bbox;
                 projected.Transform(state.ProjectionTransform);
                 e.IncludeBoundingBox(projected);
+            }
+
+            if (FrameLog.Active)
+            {
+                FrameLog.ResetFrame();
+                string extra = state.GridOnly ? "gridonly" : "parked=" + state.Parked;
+                if (model.IsValid)
+                {
+                    Vector3d dir = e.Viewport.CameraDirection;
+                    Point3d cam = e.Viewport.CameraLocation;
+                    double dmin = double.MaxValue;
+                    double dmax = double.MinValue;
+                    for (int xi = 0; xi <= 1; xi++)
+                    for (int yi = 0; yi <= 1; yi++)
+                    for (int zi = 0; zi <= 1; zi++)
+                    {
+                        Point3d corner = new Point3d(
+                            xi == 0 ? model.Min.X : model.Max.X,
+                            yi == 0 ? model.Min.Y : model.Max.Y,
+                            zi == 0 ? model.Min.Z : model.Max.Z);
+                        double d = (corner - cam) * dir;
+                        dmin = Math.Min(dmin, d);
+                        dmax = Math.Max(dmax, d);
+                    }
+
+                    extra += string.Format(
+                        CultureInfo.InvariantCulture,
+                        " objdepth=[{0:F3},{1:F3}]",
+                        dmin,
+                        dmax);
+                }
+
+                FrameLog.Write("CalculateBoundingBox", e.Viewport, extra);
             }
 
             // Rhino draws its unprojected grid as part of the background before objects are
@@ -329,6 +480,7 @@ namespace ParallelProjToolkit.Core
             // Safety net in case CalculateBoundingBox was skipped this frame.
             PopAll(e.Display, state);
             Push(e.Display, state);
+            FrameLog.Write("PreDrawObjects", e.Viewport, string.Empty);
 
             // The construction plane is background viewport chrome, not scene geometry.
             // Disabling depth access prevents coplanar grid/axis z-fighting and prevents the
@@ -365,6 +517,8 @@ namespace ParallelProjToolkit.Core
             if (!TryGetState(e.Viewport, out state))
                 return;
 
+            FrameLog.Write("PostDrawObjects", e.Viewport, string.Empty);
+
             // Draw the construction axes after objects so Rhino's line batching cannot let the
             // coincident grid lines overwrite them. Depth testing still applies against the
             // objects drawn in this frame, while the axes themselves do not write depth.
@@ -396,7 +550,10 @@ namespace ParallelProjToolkit.Core
                 state.FrameDisplayDrawWorldAxes = attrs.DrawWorldAxes;
                 state.ForegroundDrawWorldAxes = foreground.DrawWorldAxes;
 #endif
-                foreground.DrawWorldAxes = false;
+                // Grid-only viewports are camera-accurate, so the native world-axis icon
+                // already shows the true projected orientation and must not be replaced.
+                if (!state.GridOnly)
+                    foreground.DrawWorldAxes = false;
             }
 
             // Selection highlights and selection dots are drawn after this channel and must
@@ -414,14 +571,23 @@ namespace ParallelProjToolkit.Core
             // Pop the foreground push if it is still on the stack, then push fresh for
             // overlay drawing (dynamic draw, gumballs, and other feedback geometry).
             Pop(e.Display, state);
-            if (state.SavedWorldAxesVisible)
-                DrawProjectedWorldAxes(e, state);
-            DrawVisualOnlyWarning(e, state);
+            if (!state.GridOnly)
+            {
+                if (state.SavedWorldAxesVisible)
+                    DrawProjectedWorldAxes(e, state);
+                DrawVisualOnlyWarning(e, state);
+            }
+
             Push(e.Display, state);
         }
 
         private static void Push(DisplayPipeline dp, ProjectedViewportState state)
         {
+            // Grid-only viewports render through their real camera: the model transform must
+            // stay identity so geometry, snapping and modeling remain accurate.
+            if (state.GridOnly)
+                return;
+
             dp.PushModelTransform(state.DisplayTransform);
             state.PushCount++;
         }
@@ -459,7 +625,10 @@ namespace ParallelProjToolkit.Core
 
             vp.ConstructionGridVisible = false;
             vp.ConstructionAxesVisible = false;
-            vp.WorldAxesVisible = false;
+
+            // The native world-axis icon is accurate for camera-based grid-only viewports, so
+            // it stays visible there; only transform-projected viewports need it replaced.
+            vp.WorldAxesVisible = state.GridOnly && state.SavedWorldAxesVisible;
         }
 
         private static void SuppressNativeEnvironment(
@@ -533,7 +702,9 @@ namespace ParallelProjToolkit.Core
             Color xAxisColor = EffectiveGridColor(constructionPlane.GridXColor, AppearanceSettings.GridXAxisLineColor);
             Color yAxisColor = EffectiveGridColor(constructionPlane.GridYColor, AppearanceSettings.GridYAxisLineColor);
             Color zAxisColor = EffectiveGridColor(constructionPlane.GridZColor, AppearanceSettings.GridZAxisLineColor);
-            ProjectedGridClipper clipper = ProjectedGridClipper.Create(e.Viewport, state.DisplayTransform);
+            RhinoDoc planeDoc = state.Document != null ? state.Document : e.RhinoDoc;
+            BoundingBox modelBox = planeDoc != null ? planeDoc.Objects.BoundingBoxVisible : BoundingBox.Empty;
+            ProjectedGridClipper clipper = ProjectedGridClipper.Create(e.Viewport, state.DisplayTransform, modelBox);
 
             // The projected grid must cover the visible viewport at any zoom level. A fixed
             // document-sized grid is correct for Rhino's pinhole views but wrong for a drafting
@@ -745,6 +916,8 @@ namespace ParallelProjToolkit.Core
             private double _top;
             private double _near;
             private double _far;
+            private double _depthCenter;
+            private double _depthHalf;
             private bool _canClip;
 
             /// <summary>Visible frustum width in camera-plane units, or zero when unknown.</summary>
@@ -753,7 +926,10 @@ namespace ParallelProjToolkit.Core
             /// <summary>Visible frustum height in camera-plane units, or zero when unknown.</summary>
             internal double FrustumHeight => _canClip ? _top - _bottom : 0.0;
 
-            internal static ProjectedGridClipper Create(RhinoViewport viewport, Transform displayTransform)
+            internal static ProjectedGridClipper Create(
+                RhinoViewport viewport,
+                Transform displayTransform,
+                BoundingBox model)
             {
                 ProjectedGridClipper clipper = new ProjectedGridClipper();
                 clipper._displayTransform = displayTransform;
@@ -798,6 +974,46 @@ namespace ParallelProjToolkit.Core
                     && IsFinite(clipper._top)
                     && IsFinite(clipper._near)
                     && IsFinite(clipper._far);
+
+                // Rhino re-fits the rendering near/far planes to the visible scene on every
+                // redraw, shrink-wrapping them around object depth regardless of the frustum
+                // values the viewport reports. The only depth range guaranteed to survive that
+                // re-fit is the one the objects themselves occupy, measured the same way Rhino
+                // measures it: display-transformed positions projected onto the camera direction.
+                double slabMin = double.MaxValue;
+                double slabMax = double.MinValue;
+                if (model.IsValid)
+                {
+                    for (int xi = 0; xi <= 1; xi++)
+                    for (int yi = 0; yi <= 1; yi++)
+                    for (int zi = 0; zi <= 1; zi++)
+                    {
+                        Point3d corner = new Point3d(
+                            xi == 0 ? model.Min.X : model.Max.X,
+                            yi == 0 ? model.Min.Y : model.Max.Y,
+                            zi == 0 ? model.Min.Z : model.Max.Z);
+                        Point3d image = displayTransform * corner;
+                        double depth = (image - viewport.CameraLocation) * direction;
+                        slabMin = Math.Min(slabMin, depth);
+                        slabMax = Math.Max(slabMax, depth);
+                    }
+                }
+
+                if (slabMax - slabMin > 1e-9 && IsFinite(slabMin) && IsFinite(slabMax))
+                {
+                    // Inset slightly so rounding never places a compressed endpoint exactly on
+                    // the re-fit boundary.
+                    clipper._depthCenter = (slabMin + slabMax) * 0.5;
+                    clipper._depthHalf = (slabMax - slabMin) * 0.5 * 0.98;
+                }
+                else
+                {
+                    // Empty or degenerate scene: nothing constrains the re-fit, so keep endpoints
+                    // in a narrow slab around the frustum center as a conservative fallback.
+                    clipper._depthCenter = (clipper._near + clipper._far) * 0.5;
+                    clipper._depthHalf = (clipper._far - clipper._near) * 0.5 * 0.02;
+                }
+
                 return clipper;
             }
 
@@ -911,23 +1127,21 @@ namespace ParallelProjToolkit.Core
                 double dy = ay + (by - ay) * end;
                 double dz = az + (bz - az) * end;
 
-                // The construction plane extends far beyond the depth range the parked frustum
-                // allocates for the model, so clipping depth would crop coverage to a band —
-                // the artifact is zoom-invariant because every depth quantity scales with the
-                // virtual zoom. Instead of clipping, compress endpoint depths toward the
-                // frustum center just enough to fit. The projection's depth row does not
-                // affect screen positions at all, so the lines render pixel-identical xy
-                // coverage; only z-buffer ordering is approximated, and endpoints inside the
-                // depth range (the region near the model, where occlusion against objects
-                // actually matters) keep their exact depths.
-                double center = (_near + _far) * 0.5;
-                double half = (_far - _near) * 0.5 * 0.96;
-                double maxDeviation = Math.Max(Math.Abs(cz - center), Math.Abs(dz - center));
-                if (maxDeviation > half && maxDeviation > 1e-12)
+                // The construction plane extends far beyond the depth range the scene occupies,
+                // and Rhino re-fits the rendering near/far planes to the scene on every redraw —
+                // so any endpoint depth outside the object depth slab is hard-clipped in the
+                // final render, cropping coverage to a band around the model. Instead of
+                // clipping, compress endpoint depths toward the slab center just enough to fit.
+                // The projection's depth row does not affect screen positions at all, so the
+                // lines render pixel-identical xy coverage; only z-buffer ordering is
+                // approximated, and endpoints inside the slab (the region near the model, where
+                // occlusion against objects actually matters) keep their exact depths.
+                double maxDeviation = Math.Max(Math.Abs(cz - _depthCenter), Math.Abs(dz - _depthCenter));
+                if (maxDeviation > _depthHalf && maxDeviation > 1e-12)
                 {
-                    double scale = half / maxDeviation;
-                    cz = center + (cz - center) * scale;
-                    dz = center + (dz - center) * scale;
+                    double scale = _depthHalf / maxDeviation;
+                    cz = _depthCenter + (cz - _depthCenter) * scale;
+                    dz = _depthCenter + (dz - _depthCenter) * scale;
                 }
 
                 Point3d clippedDisplayFrom = FromCameraCoordinates(cx, cy, cz);
@@ -1161,7 +1375,8 @@ namespace ParallelProjToolkit.Core
 
         private static void Park(ProjectedViewportState state, RhinoView view)
         {
-            if (state.NavigationGestureActive)
+            // Grid-only viewports navigate natively; parking would hijack the user's camera.
+            if (state.GridOnly || state.NavigationGestureActive)
                 return;
 
             RhinoDoc doc = state.Document;
@@ -1296,7 +1511,7 @@ namespace ParallelProjToolkit.Core
             RhinoView view = e.View;
             RhinoViewport vp = view != null ? view.ActiveViewport : null;
             ProjectedViewportState state;
-            if (!TryGetState(vp, out state) || state.NavigationGestureActive)
+            if (!TryGetState(vp, out state) || state.NavigationGestureActive || state.GridOnly)
                 return;
 
             // Do not unpark the camera. Rhino's own Pan tool already navigates the parked
@@ -1411,6 +1626,13 @@ namespace ParallelProjToolkit.Core
             internal Guid ViewportId { get; }
             internal RhinoDoc Document { get; set; }
             internal bool Active { get; set; }
+
+            /// <summary>
+            /// True for camera-based shear-free projections: the conduit only draws adaptive
+            /// grid/axes coverage and never pushes a model transform, parks the camera, or
+            /// shows visual-only chrome, so the viewport stays fully modelable.
+            /// </summary>
+            internal bool GridOnly { get; set; }
             internal Transform CanonicalProjectionTransform { get; set; }
             internal Transform ProjectionTransform { get; set; }
             internal Transform ViewTransform { get; set; }

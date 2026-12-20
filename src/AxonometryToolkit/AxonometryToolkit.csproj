@@ -20,9 +20,9 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <GenerateResourceUsePreserializedResources>true</GenerateResourceUsePreserializedResources>
     <Nullable>disable</Nullable>
-    <RootNamespace>ParallelProjToolkit</RootNamespace>
-    <AssemblyName>ParallelProjToolkit</AssemblyName>
-    <Title>Rhino3D View Parallel Projection Toolkit</Title>
+    <RootNamespace>AxonometryToolkit</RootNamespace>
+    <AssemblyName>AxonometryToolkit</AssemblyName>
+    <Title>Axonometry Toolkit</Title>
     <Description>Customizable parallel projections (axonometric and oblique) for Rhino viewports.</Description>
   </PropertyGroup>
 

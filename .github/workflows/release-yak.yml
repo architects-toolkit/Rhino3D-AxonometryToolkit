@@ -75,7 +75,7 @@ jobs:
           dotnet-version: '8.0.x'
 
       - name: Build all targets (Release)
-        run: dotnet build src/ParallelProjToolkit/ParallelProjToolkit.csproj --configuration Release
+        run: dotnet build src/AxonometryToolkit/AxonometryToolkit.csproj --configuration Release
 
       - name: Download Yak CLI
         shell: pwsh
@@ -105,7 +105,7 @@ jobs:
               $dir = "yak-stage-$key-$platform"
               Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
               New-Item -ItemType Directory -Path $dir | Out-Null
-              Copy-Item "src/ParallelProjToolkit/bin/Release/$tfm/ParallelProjToolkit.rhp" $dir
+              Copy-Item "src/AxonometryToolkit/bin/Release/$tfm/AxonometryToolkit.rhp" $dir
               Copy-Item -Path "yak-package\*" -Destination $dir -Recurse -Force
               (Get-Content "$dir/manifest.yml") -replace '{{VERSION}}', $version | Set-Content "$dir/manifest.yml"
             }

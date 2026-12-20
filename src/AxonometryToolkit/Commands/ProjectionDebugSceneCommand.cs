@@ -4,13 +4,13 @@ using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
 using System.Text;
-using ParallelProjToolkit.Core;
+using AxonometryToolkit.Core;
 using Rhino;
 using Rhino.Commands;
 using Rhino.Display;
 using Rhino.Geometry;
 
-namespace ParallelProjToolkit.Commands
+namespace AxonometryToolkit.Commands
 {
     /// <summary>
     /// Debug-only validation helper that creates a deterministic scene, applies a projection
@@ -19,7 +19,7 @@ namespace ParallelProjToolkit.Commands
     /// </summary>
     public class ProjectionDebugSceneCommand : Command
     {
-        public override string EnglishName => "ParallelProjectionDebugScene";
+        public override string EnglishName => "AxoDebugScene";
 
         protected override Result RunCommand(RhinoDoc doc, RunMode mode)
         {
@@ -32,8 +32,8 @@ namespace ParallelProjToolkit.Commands
             if (view == null)
                 return Result.Failure;
 
-            string presetName = Environment.GetEnvironmentVariable("PARALLELPROJ_DEBUG_PRESET");
-            string presetOverridePath = Path.Combine(Path.GetTempPath(), "ParallelProjToolkit-preset.txt");
+            string presetName = Environment.GetEnvironmentVariable("AXONOMETRY_DEBUG_PRESET");
+            string presetOverridePath = Path.Combine(Path.GetTempPath(), "AxonometryToolkit-preset.txt");
             if (File.Exists(presetOverridePath))
                 presetName = File.ReadAllText(presetOverridePath).Trim();
 
@@ -43,7 +43,7 @@ namespace ParallelProjToolkit.Commands
             else if (string.Equals(presetName, "Off", StringComparison.OrdinalIgnoreCase))
                 ProjectionController.Instance.Clear(doc, view);
 
-            string maximize = Environment.GetEnvironmentVariable("PARALLELPROJ_DEBUG_MAXIMIZE");
+            string maximize = Environment.GetEnvironmentVariable("AXONOMETRY_DEBUG_MAXIMIZE");
             if (string.Equals(maximize, "1", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(maximize, "true", StringComparison.OrdinalIgnoreCase))
                 view.Maximized = true;
@@ -108,7 +108,7 @@ namespace ParallelProjToolkit.Commands
                 if (bitmap == null)
                     return;
 
-                string path = Path.Combine(Path.GetTempPath(), "ParallelProjToolkit-view.png");
+                string path = Path.Combine(Path.GetTempPath(), "AxonometryToolkit-view.png");
                 bitmap.Save(path, ImageFormat.Png);
                 RhinoApp.WriteLine("Parallel projection view capture written to " + path);
             }
@@ -117,7 +117,7 @@ namespace ParallelProjToolkit.Commands
         internal static void WriteDiagnostics(RhinoDoc doc, ProjectionPreset applied)
         {
             var text = new StringBuilder();
-            text.AppendLine("ParallelProjToolkit debug diagnostics");
+            text.AppendLine("AxonometryToolkit debug diagnostics");
             text.AppendLine("Utc: " + DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture));
             text.AppendLine("Objects: " + doc.Objects.Count);
             text.AppendLine(
@@ -200,7 +200,7 @@ namespace ParallelProjToolkit.Commands
                 text.AppendLine();
             }
 
-            string path = Path.Combine(Path.GetTempPath(), "ParallelProjToolkit-debug.txt");
+            string path = Path.Combine(Path.GetTempPath(), "AxonometryToolkit-debug.txt");
             File.WriteAllText(path, text.ToString());
             RhinoApp.WriteLine("Parallel projection diagnostics written to " + path);
         }

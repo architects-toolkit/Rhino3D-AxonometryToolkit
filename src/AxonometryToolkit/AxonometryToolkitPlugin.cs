@@ -1,21 +1,21 @@
-using ParallelProjToolkit.Core;
-using ParallelProjToolkit.UI;
+using AxonometryToolkit.Core;
+using AxonometryToolkit.UI;
 using Rhino;
 using Rhino.PlugIns;
 
-namespace ParallelProjToolkit
+namespace AxonometryToolkit
 {
     /// <summary>
     /// Rhino plug-in entry point. Rhino creates the single instance of this class.
     /// </summary>
-    public class ParallelProjToolkitPlugin : PlugIn
+    public class AxonometryToolkitPlugin : PlugIn
     {
-        public ParallelProjToolkitPlugin()
+        public AxonometryToolkitPlugin()
         {
             Instance = this;
         }
 
-        public static ParallelProjToolkitPlugin Instance { get; private set; }
+        public static AxonometryToolkitPlugin Instance { get; private set; }
 
         protected override void OnShutdown()
         {

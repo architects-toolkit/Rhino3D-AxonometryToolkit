@@ -1,10 +1,10 @@
 using System.Collections.Generic;
-using ParallelProjToolkit.Core;
+using AxonometryToolkit.Core;
 using Rhino;
 using Rhino.Commands;
 using Rhino.DocObjects;
 
-namespace ParallelProjToolkit.Commands
+namespace AxonometryToolkit.Commands
 {
     /// <summary>
     /// Generates a flat hidden-line drawing of selected objects using the projection
@@ -21,12 +21,12 @@ namespace ParallelProjToolkit.Commands
             Instance = this;
         }
 
-        public override string EnglishName => "ParallelProjectionMake2D";
+        public override string EnglishName => "AxoMake2D";
 
         protected override Result RunCommand(RhinoDoc doc, RunMode mode)
         {
 #if NETFRAMEWORK
-            RhinoApp.WriteLine("ParallelProjectionMake2D requires Rhino 8 or newer.");
+            RhinoApp.WriteLine("AxoMake2D requires Rhino 8 or newer.");
             return Result.Failure;
 #else
             if (doc == null)
@@ -43,7 +43,7 @@ namespace ParallelProjToolkit.Commands
             }
             if (preset == null)
             {
-                RhinoApp.WriteLine("No projection applied to the active viewport. Apply one from the Parallel Projection panel first.");
+                RhinoApp.WriteLine("No projection applied to the active viewport. Apply one with the Axo command or from the Axonometry panel first.");
                 return Result.Failure;
             }
 
@@ -69,7 +69,7 @@ namespace ParallelProjToolkit.Commands
 
             if (!result.Success)
             {
-                RhinoApp.WriteLine("ParallelProjectionMake2D: " + result.Error);
+                RhinoApp.WriteLine("AxoMake2D: " + result.Error);
                 return Result.Failure;
             }
 

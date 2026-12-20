@@ -3,7 +3,7 @@ using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Geometry;
 
-namespace ParallelProjToolkit.Core
+namespace AxonometryToolkit.Core
 {
     /// <summary>
     /// Camera invariants shared by the controller and display conduit. Projection cameras are

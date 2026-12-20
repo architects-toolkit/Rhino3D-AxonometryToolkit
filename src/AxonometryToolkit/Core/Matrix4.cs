@@ -1,6 +1,6 @@
 using System;
 
-namespace ParallelProjToolkit.Core
+namespace AxonometryToolkit.Core
 {
     /// <summary>
     /// Row-major 4x4 affine matrix in plain managed code, independent of

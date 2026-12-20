@@ -3,7 +3,7 @@ using Rhino;
 using Rhino.Commands;
 using Rhino.Display;
 
-namespace ParallelProjToolkit.Commands
+namespace AxonometryToolkit.Commands
 {
     /// <summary>
     /// Debug-only helper that writes diagnostics and a view capture for the current viewport
@@ -11,7 +11,7 @@ namespace ParallelProjToolkit.Commands
     /// </summary>
     public class ProjectionDebugReportCommand : Command
     {
-        public override string EnglishName => "ParallelProjectionDebugReport";
+        public override string EnglishName => "AxoDebugReport";
 
         protected override Result RunCommand(RhinoDoc doc, RunMode mode)
         {

@@ -4,7 +4,7 @@ name: ParallelProjToolkit
 version: {{VERSION}}
 description: >
   Customizable parallel projections for Rhino viewports: axonometric (isometric,
-  dimetric, trimetric) and oblique (cavalier, cabinet, military, DIN-5, Egyptian)
+  dimetric, trimetric) and oblique (cavalier, cabinet, military, DIN-5, Hejduk)
   presets plus fully custom projections defined by per-axis sheet angles and
   reduction coefficients, with an interactive axis editor panel and hidden-line
   (Make2D) output. Non-destructive: geometry is never modified.

@@ -84,6 +84,8 @@ namespace ParallelProjToolkit.UI
             applyCustom.Click += (s, e) => ApplyToActiveView(CurrentCustomSpec());
             var clear = new Button { Text = "Clear projection (restore normal view)" };
             clear.Click += (s, e) => ClearActiveView();
+            var make2d = new Button { Text = "Generate 2D drawing (Make2D) from current projection" };
+            make2d.Click += (s2, e2) => RhinoApp.RunScript("_ParallelProjectionMake2D", false);
             var refresh = new Button { Text = "Read active viewport state" };
             refresh.Click += (s, e) => RefreshStatus();
 
@@ -109,6 +111,7 @@ namespace ParallelProjToolkit.UI
                         Spacing = 6,
                         Items = { applyCustom, clear },
                     },
+                    make2d,
                     refresh,
                     new Label { Text = " " },
                     _status,

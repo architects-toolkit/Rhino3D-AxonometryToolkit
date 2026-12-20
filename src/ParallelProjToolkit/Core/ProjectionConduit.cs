@@ -1,153 +1,1021 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using Rhino;
+using Rhino.ApplicationSettings;
 using Rhino.Display;
+using Rhino.DocObjects;
 using Rhino.Geometry;
+using Rhino.UI;
 
 namespace ParallelProjToolkit.Core
 {
     /// <summary>
-    /// Display conduit that pushes the projection shear onto the pipeline model-transform
-    /// stack so geometry is drawn in the oblique/parallel projection without being modified.
-    ///
-    /// The push/pop channel choreography and the calculate-bounding-box expansion follow the
-    /// approach of the MIT-licensed "obliq" plug-in (criticalsoftware-lab/obliq), generalized
-    /// here to arbitrary parallel-projection matrices and multiple viewports.
-    ///
-    /// Limitation (inherent to Rhino): the camera math used for picking/snapping is NOT
-    /// sheared, so modeling inside a sheared viewport is inaccurate — visual output only.
+    /// Display conduit that pushes a generalized parallel-projection transform onto the
+    /// pipeline model-transform stack so geometry is drawn projected without being modified.
     /// </summary>
+    /// <remarks>
+    /// The camera-parking and virtual-navigation architecture follows the MIT-licensed
+    /// <c>obliq</c> plug-in (copyright Critical Software Lab), generalized here to arbitrary
+    /// parallel-projection matrices, multiple viewports, construction-plane drawing, and the
+    /// projected world-axis icon. Rhino still evaluates picking and snapping against the
+    /// unsheared camera, so conduit-projected viewports are visualization output rather than
+    /// accurate modeling views.
+    /// </remarks>
     public sealed class ProjectionConduit : DisplayConduit
     {
+        /// <summary>Shared conduit instance for all projected viewports.</summary>
         public static ProjectionConduit Instance { get; } = new ProjectionConduit();
 
-        private readonly Dictionary<Guid, Transform> _transforms = new Dictionary<Guid, Transform>();
-        private int _pushCount;
+        private readonly Dictionary<Guid, ProjectedViewportState> _states = new Dictionary<Guid, ProjectedViewportState>();
+        private readonly NavigationMouseCallback _mouseCallback;
 
-        private ProjectionConduit() { }
-
-        /// <summary>Enables the conduit and binds a projection matrix to a viewport.</summary>
-        public void SetProjection(Guid viewportId, ProjectionPreset preset)
+        private ProjectionConduit()
         {
-            Matrix4 m = ProjectionMath.BuildModelTransform(
-                preset.ThetaX, preset.ThetaY, preset.ThetaZ, preset.Kx, preset.Ky, preset.Kz);
-            _transforms[viewportId] = ToTransform(m);
-            Enabled = true;
+            _mouseCallback = new NavigationMouseCallback(this);
         }
 
-        public void ClearViewport(Guid viewportId)
+        /// <summary>
+        /// Enables the conduit and binds a projection matrix to a viewport.
+        /// </summary>
+        /// <param name="doc">Document that owns the viewport.</param>
+        /// <param name="view">View whose active viewport receives the projection.</param>
+        /// <param name="preset">Projection specification to render.</param>
+        /// <param name="preserveViewTransform">
+        /// True to preserve the user's virtual zoom/pan when updating an already projected viewport.
+        /// </param>
+        public void SetProjection(RhinoDoc doc, RhinoView view, ProjectionPreset preset, bool preserveViewTransform)
         {
-            _transforms.Remove(viewportId);
-            if (_transforms.Count == 0)
-                Enabled = false;
-        }
-
-        public bool HasProjection(Guid viewportId) => _transforms.ContainsKey(viewportId);
-
-        private bool TryGetTransform(RhinoViewport vp, out Transform xf)
-        {
-            xf = Transform.Identity;
-            return vp != null && _transforms.TryGetValue(vp.Id, out xf);
-        }
-
-        protected override void CalculateBoundingBox(CalculateBoundingBoxEventArgs e)
-        {
-            Transform xf;
-            if (!TryGetTransform(e.Viewport, out xf))
+            if (doc == null || view == null || preset == null)
                 return;
 
-            // RhinoCommon has no pipeline-closed notifier; unwind leftover pushes here.
-            PopAll(e.Display);
+            RhinoViewport vp = view.ActiveViewport;
+            if (vp == null)
+                return;
 
-            // Expand the scene bounding box for the shear so nothing is culled/clipped.
-            BoundingBox bbox = e.BoundingBox;
-            if (bbox.IsValid)
+            Matrix4 m = ProjectionMath.BuildModelTransform(
+                preset.ThetaX, preset.ThetaY, preset.ThetaZ, preset.Kx, preset.Ky, preset.Kz);
+
+            ProjectedViewportState state;
+            bool isNew = !_states.TryGetValue(vp.Id, out state);
+            if (isNew)
+                state = new ProjectedViewportState(vp.Id);
+
+            state.Active = true;
+            state.Document = doc;
+            state.CanonicalProjectionTransform = ToTransform(m);
+            state.ProjectionTransform = state.CanonicalProjectionTransform;
+            if (!preserveViewTransform)
+                state.ViewTransform = Transform.Identity;
+
+            // A changed projection changes the world-space extent and depth distribution of
+            // the rendered scene, so the parked camera must be recalculated even when the
+            // user's virtual zoom/pan is preserved.
+            state.Parked = false;
+            state.ParkBox = BoundingBox.Empty;
+            state.UpdateDisplayTransform();
+
+            CaptureAndSuppressNativeEnvironment(vp, state);
+
+            _states[vp.Id] = state;
+            Enabled = true;
+            _mouseCallback.Enabled = true;
+        }
+
+        /// <summary>Removes a projection binding from a viewport.</summary>
+        /// <param name="viewportId">Viewport identifier.</param>
+        /// <param name="view">Optional live view used to restore frame display attributes.</param>
+        public void ClearViewport(Guid viewportId, RhinoView view)
+        {
+            ProjectedViewportState state;
+            if (_states.TryGetValue(viewportId, out state))
             {
-                BoundingBox sheared = bbox;
-                sheared.Transform(xf);
-                e.IncludeBoundingBox(sheared);
+                state.Active = false;
+                RestoreNativeEnvironment(view, state);
+                _states.Remove(viewportId);
+            }
+
+            if (_states.Count == 0)
+            {
+                Enabled = false;
+                _mouseCallback.Enabled = false;
             }
         }
 
+        /// <summary>Returns true when a viewport currently has a conduit projection.</summary>
+        /// <param name="viewportId">Viewport identifier.</param>
+        public bool HasProjection(Guid viewportId) => _states.ContainsKey(viewportId);
+
+        /// <summary>
+        /// Applies a lateral pan directly to the virtual view transform of a conduit-projected
+        /// viewport. This keeps the parked real camera stable instead of moving it and relying
+        /// on a later re-park to fold the gesture back into virtual navigation state.
+        /// </summary>
+        /// <param name="viewport">Projected viewport.</param>
+        /// <param name="previous">Previous viewport point.</param>
+        /// <param name="current">Current viewport point.</param>
+        /// <returns>True when the virtual view transform was updated.</returns>
+        internal bool TryPanVirtualView(
+            RhinoViewport viewport,
+            System.Drawing.Point previous,
+            System.Drawing.Point current)
+        {
+            ProjectedViewportState state;
+            if (!TryGetState(viewport, out state) || viewport.Size.Width <= 0 || viewport.Size.Height <= 0)
+                return false;
+
+            double left;
+            double right;
+            double bottom;
+            double top;
+            double near;
+            double far;
+            if (!viewport.GetFrustum(out left, out right, out bottom, out top, out near, out far))
+                return false;
+
+            double dx = current.X - previous.X;
+            double dy = current.Y - previous.Y;
+            if (dx == 0.0 && dy == 0.0)
+                return true;
+
+            Transform viewTransform = state.ViewTransform;
+            viewTransform.M03 += dx * (right - left) / viewport.Size.Width;
+            viewTransform.M13 -= dy * (top - bottom) / viewport.Size.Height;
+            state.ViewTransform = viewTransform;
+            state.UpdateDisplayTransform();
+            return true;
+        }
+
+#if DEBUG
+        /// <summary>Returns compact internal state for debug diagnostics.</summary>
+        /// <param name="viewportId">Viewport identifier.</param>
+        internal string GetDebugStateDiagnostics(Guid viewportId)
+        {
+            ProjectedViewportState state;
+            if (!_states.TryGetValue(viewportId, out state))
+                return "<none>";
+
+            Transform view = state.ViewTransform;
+            return string.Format(
+                System.Globalization.CultureInfo.InvariantCulture,
+                "SavedGrid={0} SavedAxes={1} SavedWorldAxes={2} FrameDrawGrid={3} FrameDrawAxes={4} FrameDrawZAxis={5} Parked={6} ViewTransform=[[{7:G6},{8:G6},{9:G6},{10:G6}],[{11:G6},{12:G6},{13:G6},{14:G6}],[{15:G6},{16:G6},{17:G6},{18:G6}]]",
+                state.SavedConstructionGridVisible,
+                state.SavedConstructionAxesVisible,
+                state.SavedWorldAxesVisible,
+                state.FrameDisplayDrawGrid,
+                state.FrameDisplayDrawGridAxes,
+                state.FrameDisplayDrawZAxis,
+                state.Parked,
+                view.M00, view.M01, view.M02, view.M03,
+                view.M10, view.M11, view.M12, view.M13,
+                view.M20, view.M21, view.M22, view.M23)
+                + string.Format(
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    " ParkBox=({0:G6},{1:G6},{2:G6})-({3:G6},{4:G6},{5:G6})",
+                    state.ParkBox.Min.X, state.ParkBox.Min.Y, state.ParkBox.Min.Z,
+                    state.ParkBox.Max.X, state.ParkBox.Max.Y, state.ParkBox.Max.Z)
+                + string.Format(
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    " AttrsWorldAxes={0} ForegroundWorldAxes={1}",
+                    state.FrameDisplayDrawWorldAxes,
+                    state.ForegroundDrawWorldAxes);
+        }
+#endif
+
+        /// <summary>
+        /// Frames the objects after projection. This is used when a projection is first applied;
+        /// subsequent live edits preserve the user's virtual zoom and pan instead.
+        /// </summary>
+        /// <param name="doc">Document that owns the viewport.</param>
+        /// <param name="view">View to zoom.</param>
+        public void ZoomProjectionExtents(RhinoDoc doc, RhinoView view)
+        {
+            if (doc == null || view == null)
+                return;
+
+            RhinoViewport vp = view.ActiveViewport;
+            ProjectedViewportState state;
+            if (vp == null || !_states.TryGetValue(vp.Id, out state))
+                return;
+
+            BoundingBox box = doc.Objects.BoundingBoxVisible;
+            if (!box.IsValid)
+                return;
+
+            NormalizeProjectionDepth(state, box);
+            box.Transform(state.ProjectionTransform);
+            vp.ZoomBoundingBox(box);
+            ProjectionCamera.AlignTargetWithViewDirection(vp, box);
+            state.Parked = false;
+        }
+
+        private bool TryGetState(RhinoViewport vp, out ProjectedViewportState state)
+        {
+            state = null;
+            return vp != null && _states.TryGetValue(vp.Id, out state) && state.Active;
+        }
+
+        /// <summary>
+        /// Rescales and recenters only the depth row of the projection so the transformed
+        /// scene stays inside the depth range Rhino already allocates for the untransformed
+        /// scene. Positive uniform depth scaling preserves occlusion ordering exactly while
+        /// leaving the two screen rows, and therefore the visible projection, unchanged.
+        /// </summary>
+        private static void NormalizeProjectionDepth(ProjectedViewportState state, BoundingBox model)
+        {
+            if (!model.IsValid)
+                return;
+
+            Transform canonical = state.CanonicalProjectionTransform;
+            double dx = canonical.M20;
+            double dy = canonical.M21;
+            double dz = canonical.M22;
+            if (Math.Abs(dx) + Math.Abs(dy) + Math.Abs(dz) < 1e-12)
+                return;
+
+            double minimumDepth = double.MaxValue;
+            double maximumDepth = double.MinValue;
+            for (int xIndex = 0; xIndex <= 1; xIndex++)
+            for (int yIndex = 0; yIndex <= 1; yIndex++)
+            for (int zIndex = 0; zIndex <= 1; zIndex++)
+            {
+                double x = xIndex == 0 ? model.Min.X : model.Max.X;
+                double y = yIndex == 0 ? model.Min.Y : model.Max.Y;
+                double z = zIndex == 0 ? model.Min.Z : model.Max.Z;
+                double depth = dx * x + dy * y + dz * z;
+                minimumDepth = Math.Min(minimumDepth, depth);
+                maximumDepth = Math.Max(maximumDepth, depth);
+            }
+
+            double depthExtent = maximumDepth - minimumDepth;
+            double diagonal = model.Diagonal.Length;
+            if (!IsFinite(depthExtent) || !IsFinite(diagonal) || depthExtent <= 1e-12 || diagonal <= 1e-12)
+                return;
+
+            double targetExtent = 0.5 * diagonal;
+            double scale = Math.Min(1.0, targetExtent / depthExtent);
+            double depthCenter = 0.5 * (minimumDepth + maximumDepth);
+            double worldDepthCenter = 0.5 * (model.Min.Z + model.Max.Z);
+
+            Transform normalized = canonical;
+            normalized.M20 = canonical.M20 * scale;
+            normalized.M21 = canonical.M21 * scale;
+            normalized.M22 = canonical.M22 * scale;
+            normalized.M23 = worldDepthCenter - scale * depthCenter;
+            state.ProjectionTransform = normalized;
+            state.UpdateDisplayTransform();
+        }
+
+        /// <inheritdoc />
+        protected override void CalculateBoundingBox(CalculateBoundingBoxEventArgs e)
+        {
+            ProjectedViewportState state;
+            if (!TryGetState(e.Viewport, out state))
+                return;
+
+            // RhinoCommon has no pipeline-closed notifier. The overlay push left over from the
+            // previous frame is unwound here, at the first conduit channel of the new frame.
+            PopAll(e.Display, state);
+
+            if (state.Document == null)
+                state.Document = e.RhinoDoc;
+
+            BoundingBox model = e.RhinoDoc != null ? e.RhinoDoc.Objects.BoundingBoxVisible : BoundingBox.Empty;
+            bool modelEscaped = model.IsValid && (!state.ParkBox.IsValid || !state.ParkBox.Contains(model));
+            if (!state.NavigationGestureActive
+                && (!state.Parked || !CameraFrame.Of(e.Viewport).SameAs(state.ParkFrame) || modelEscaped))
+                RequestPark(state);
+
+            if (model.IsValid)
+                NormalizeProjectionDepth(state, model);
+
+            BoundingBox bbox = e.BoundingBox;
+            if (bbox.IsValid)
+            {
+                BoundingBox projected = bbox;
+                projected.Transform(state.ProjectionTransform);
+                e.IncludeBoundingBox(projected);
+            }
+
+            // Rhino draws its unprojected grid as part of the background before objects are
+            // drawn. Suppress that pass only for the duration of this frame, then restore the
+            // live viewport properties before input or viewport UI can observe them.
+            SuppressNativeEnvironment(e.Viewport, e.Display, state);
+        }
+
+        /// <inheritdoc />
         protected override void CalculateBoundingBoxZoomExtents(CalculateBoundingBoxEventArgs e)
         {
-            Transform xf;
-            if (!TryGetTransform(e.Viewport, out xf))
+            ProjectedViewportState state;
+            if (!TryGetState(e.Viewport, out state))
                 return;
+
             BoundingBox bbox = e.BoundingBox;
             if (bbox.IsValid)
             {
                 BoundingBox shown = bbox;
-                shown.Transform(xf);
+                shown.Transform(state.DisplayTransform);
                 e.IncludeBoundingBox(shown);
             }
         }
 
+        /// <inheritdoc />
         protected override void PreDrawObjects(DrawEventArgs e)
         {
-            Transform xf;
-            if (!TryGetTransform(e.Viewport, out xf))
+            ProjectedViewportState state;
+            if (!TryGetState(e.Viewport, out state))
                 return;
-            PopAll(e.Display);
-            Push(e.Display, xf);
+
+            // Safety net in case CalculateBoundingBox was skipped this frame.
+            PopAll(e.Display, state);
+            Push(e.Display, state);
+
+            // The construction plane is background viewport chrome, not scene geometry.
+            // Disabling depth access prevents coplanar grid/axis z-fighting and prevents the
+            // long guide lines from writing depth that could interfere with subsequently drawn objects.
+            e.Display.PushDepthWriting(false);
+            e.Display.PushDepthTesting(false);
+            try
+            {
+                DrawProjectedConstructionPlane(e, state, true, false);
+            }
+            finally
+            {
+                e.Display.PopDepthTesting();
+                e.Display.PopDepthWriting();
+            }
         }
 
+        /// <inheritdoc />
         protected override void PreDrawObject(DrawObjectEventArgs e)
         {
-            Transform xf;
-            if (!TryGetTransform(e.Viewport, out xf))
+            ProjectedViewportState state;
+            if (!TryGetState(e.Viewport, out state))
                 return;
-            if (_pushCount == 0)
-                Push(e.Display, xf);
+
+            // The pipeline may reset the model transform between objects.
+            if (state.PushCount == 0)
+                Push(e.Display, state);
         }
 
+        /// <inheritdoc />
         protected override void PostDrawObjects(DrawEventArgs e)
         {
-            Transform xf;
-            if (!TryGetTransform(e.Viewport, out xf))
+            ProjectedViewportState state;
+            if (!TryGetState(e.Viewport, out state))
                 return;
-            Pop(e.Display);
+
+            // Draw the construction axes after objects so Rhino's line batching cannot let the
+            // coincident grid lines overwrite them. Depth testing still applies against the
+            // objects drawn in this frame, while the axes themselves do not write depth.
+            e.Display.PushDepthWriting(false);
+            try
+            {
+                DrawProjectedConstructionPlane(e, state, false, true);
+            }
+            finally
+            {
+                e.Display.PopDepthWriting();
+            }
+
+            Pop(e.Display, state);
         }
 
+        /// <inheritdoc />
         protected override void DrawForeground(DrawEventArgs e)
         {
-            Transform xf;
-            if (!TryGetTransform(e.Viewport, out xf))
+            ProjectedViewportState state;
+            if (!TryGetState(e.Viewport, out state))
                 return;
-            // Selection highlights and dots must follow the shear.
-            Push(e.Display, xf);
+
+            DrawForegroundEventArgs foreground = e as DrawForegroundEventArgs;
+            if (foreground != null)
+            {
+#if DEBUG
+                DisplayPipelineAttributes.ViewDisplayAttributes attrs = e.Display.DisplayPipelineAttributes.ViewSpecificAttributes;
+                state.FrameDisplayDrawWorldAxes = attrs.DrawWorldAxes;
+                state.ForegroundDrawWorldAxes = foreground.DrawWorldAxes;
+#endif
+                foreground.DrawWorldAxes = false;
+            }
+
+            // Selection highlights and selection dots are drawn after this channel and must
+            // follow the same projected transform as unselected objects.
+            Push(e.Display, state);
         }
 
+        /// <inheritdoc />
         protected override void DrawOverlay(DrawEventArgs e)
         {
-            Transform xf;
-            if (!TryGetTransform(e.Viewport, out xf))
+            ProjectedViewportState state;
+            if (!TryGetState(e.Viewport, out state))
                 return;
-            Pop(e.Display);
-            Push(e.Display, xf);
+
+            // Pop the foreground push if it is still on the stack, then push fresh for
+            // overlay drawing (dynamic draw, gumballs, and other feedback geometry).
+            Pop(e.Display, state);
+            if (state.SavedWorldAxesVisible)
+                DrawProjectedWorldAxes(e, state);
+            DrawPreviewOnlyWarning(e);
+            Push(e.Display, state);
         }
 
-        private void Push(DisplayPipeline dp, Transform xf)
+        private static void Push(DisplayPipeline dp, ProjectedViewportState state)
         {
-            dp.PushModelTransform(xf);
-            _pushCount++;
+            dp.PushModelTransform(state.DisplayTransform);
+            state.PushCount++;
         }
 
-        private void Pop(DisplayPipeline dp)
+        private static void Pop(DisplayPipeline dp, ProjectedViewportState state)
         {
-            if (_pushCount <= 0)
+            if (state.PushCount <= 0)
                 return;
+
+            // If the pipeline already reset its stack there is nothing of ours left to pop;
+            // only drop the count so the tracked stack never underflows.
             if (!dp.ModelTransformIsIdentity)
                 dp.PopModelTransform();
-            _pushCount--;
+            state.PushCount--;
         }
 
-        private void PopAll(DisplayPipeline dp)
+        private static void PopAll(DisplayPipeline dp, ProjectedViewportState state)
         {
-            while (_pushCount > 0)
-                Pop(dp);
+            while (state.PushCount > 0)
+                Pop(dp, state);
         }
 
+        private static void CaptureAndSuppressNativeEnvironment(RhinoViewport vp, ProjectedViewportState state)
+        {
+            if (vp == null || state == null)
+                return;
+
+            if (!state.NativeVisibilityCaptured)
+            {
+                state.SavedConstructionGridVisible = vp.ConstructionGridVisible;
+                state.SavedConstructionAxesVisible = vp.ConstructionAxesVisible;
+                state.SavedWorldAxesVisible = vp.WorldAxesVisible;
+                state.NativeVisibilityCaptured = true;
+            }
+
+            vp.ConstructionGridVisible = false;
+            vp.ConstructionAxesVisible = false;
+            vp.WorldAxesVisible = false;
+        }
+
+        private static void SuppressNativeEnvironment(
+            RhinoViewport vp,
+            DisplayPipeline dp,
+            ProjectedViewportState state)
+        {
+            if (vp == null || dp == null || state == null)
+                return;
+
+            DisplayPipelineAttributes.ViewDisplayAttributes attrs = dp.DisplayPipelineAttributes.ViewSpecificAttributes;
+            state.FrameDisplayDrawGrid = attrs.DrawGrid;
+            state.FrameDisplayDrawGridAxes = attrs.DrawGridAxes;
+            state.FrameDisplayDrawZAxis = attrs.DrawZAxis;
+
+            // Rhino draws the native grid and axes before object channels and outside the
+            // model-transform stack. They must remain off for the whole projected session;
+            // merely toggling them during one frame is not reliable across pipeline versions
+            // and view-capture paths. The saved values are the user's restore preferences and
+            // also control the projected replacements drawn by this conduit.
+            CaptureAndSuppressNativeEnvironment(vp, state);
+        }
+
+        private static void RestoreNativeVisibility(RhinoViewport vp, ProjectedViewportState state)
+        {
+            if (vp == null || state == null || !state.NativeVisibilityCaptured)
+                return;
+
+            vp.ConstructionGridVisible = state.SavedConstructionGridVisible;
+            vp.ConstructionAxesVisible = state.SavedConstructionAxesVisible;
+            vp.WorldAxesVisible = state.SavedWorldAxesVisible;
+            state.NativeVisibilityCaptured = false;
+        }
+
+        private static void RestoreNativeEnvironment(RhinoView view, ProjectedViewportState state)
+        {
+            if (state == null)
+                return;
+
+            RhinoViewport vp = view != null ? view.ActiveViewport : null;
+            RestoreNativeVisibility(vp, state);
+            state.DisposeVirtualCamera();
+        }
+
+        private static void DrawProjectedConstructionPlane(
+            DrawEventArgs e,
+            ProjectedViewportState state,
+            bool includeGrid,
+            bool includeAxes)
+        {
+            ConstructionPlane constructionPlane = e.Viewport.GetConstructionPlane();
+            if (constructionPlane == null)
+                return;
+
+            bool showGrid = includeGrid && state.SavedConstructionGridVisible && state.FrameDisplayDrawGrid && constructionPlane.ShowGrid;
+            bool showAxes = includeAxes && state.SavedConstructionAxesVisible && state.FrameDisplayDrawGridAxes && constructionPlane.ShowAxes;
+            if (!showGrid && !showAxes)
+                return;
+
+            double spacing = constructionPlane.GridSpacing;
+            int lineCount = Math.Max(2, constructionPlane.GridLineCount);
+            if (!IsFinite(spacing) || spacing <= 1e-9)
+                return;
+
+            int halfCount = lineCount / 2;
+            double extent = halfCount * spacing;
+            Plane plane = constructionPlane.Plane;
+            int thickFrequency = constructionPlane.ThickLineFrequency;
+            Color thinColor = EffectiveGridColor(constructionPlane.ThinLineColor, AppearanceSettings.GridThinLineColor);
+            Color thickColor = EffectiveGridColor(constructionPlane.ThickLineColor, AppearanceSettings.GridThickLineColor);
+            Color xAxisColor = EffectiveGridColor(constructionPlane.GridXColor, AppearanceSettings.GridXAxisLineColor);
+            Color yAxisColor = EffectiveGridColor(constructionPlane.GridYColor, AppearanceSettings.GridYAxisLineColor);
+            Color zAxisColor = EffectiveGridColor(constructionPlane.GridZColor, AppearanceSettings.GridZAxisLineColor);
+            ProjectedGridClipper clipper = ProjectedGridClipper.Create(e.Viewport, state.DisplayTransform);
+
+            if (showGrid)
+            {
+                for (int i = -halfCount; i <= halfCount; i++)
+                {
+                    double offset = i * spacing;
+                    bool thick = thickFrequency == 1
+                        || (thickFrequency > 1 && i % thickFrequency == 0);
+                    Color color = thick ? thickColor : thinColor;
+                    float thickness = thick ? 1.5f : 1.0f;
+
+                    DrawProjectedGridLine(
+                        e,
+                        clipper,
+                        PlanePoint(plane, offset, -extent, 0.0),
+                        PlanePoint(plane, offset, extent, 0.0),
+                        color,
+                        thickness);
+                    DrawProjectedGridLine(
+                        e,
+                        clipper,
+                        PlanePoint(plane, -extent, offset, 0.0),
+                        PlanePoint(plane, extent, offset, 0.0),
+                        color,
+                        thickness);
+                }
+            }
+
+            if (showAxes)
+            {
+                DrawProjectedGridLine(
+                    e,
+                    clipper,
+                    PlanePoint(plane, -extent, 0.0, 0.0),
+                    PlanePoint(plane, extent, 0.0, 0.0),
+                    xAxisColor,
+                    1.5f);
+                DrawProjectedGridLine(
+                    e,
+                    clipper,
+                    PlanePoint(plane, 0.0, -extent, 0.0),
+                    PlanePoint(plane, 0.0, extent, 0.0),
+                    yAxisColor,
+                    1.5f);
+
+                if (constructionPlane.ShowZAxis && state.FrameDisplayDrawZAxis)
+                {
+                    DrawProjectedGridLine(
+                        e,
+                        clipper,
+                        PlanePoint(plane, 0.0, 0.0, 0.0),
+                        PlanePoint(plane, 0.0, 0.0, extent),
+                        zAxisColor,
+                        1.5f);
+                }
+            }
+        }
+
+        private static Color EffectiveGridColor(Color color, Color fallback)
+        {
+            return color.A == 0 ? fallback : color;
+        }
+
+        private static Point3d PlanePoint(Plane plane, double x, double y, double z)
+        {
+            return plane.Origin + plane.XAxis * x + plane.YAxis * y + plane.ZAxis * z;
+        }
+
+        private static void DrawProjectedGridLine(
+            DrawEventArgs e,
+            ProjectedGridClipper clipper,
+            Point3d from,
+            Point3d to,
+            Color color,
+            float thickness)
+        {
+            if (color.A == 0)
+                return;
+
+            Point3d clippedFrom;
+            Point3d clippedTo;
+            if (!clipper.TryClip(from, to, out clippedFrom, out clippedTo))
+                return;
+
+            e.Display.DrawLine(clippedFrom, clippedTo, color, Math.Max(1, (int)Math.Round(thickness)));
+        }
+
+        /// <summary>
+        /// Clips grid geometry in display-transformed camera space, then inverse-transforms the
+        /// clipped endpoints so the normal pipeline model transform reproduces the clipped result.
+        /// The parked camera deliberately has a tight frustum around the scene; without this step
+        /// long construction-plane lines can be rejected before the shear transform is considered.
+        /// </summary>
+        private struct ProjectedGridClipper
+        {
+            private Transform _displayTransform;
+            private Transform _inverseDisplayTransform;
+            private Point3d _origin;
+            private Vector3d _x;
+            private Vector3d _y;
+            private Vector3d _direction;
+            private double _left;
+            private double _right;
+            private double _bottom;
+            private double _top;
+            private double _near;
+            private double _far;
+            private bool _canClip;
+
+            internal static ProjectedGridClipper Create(RhinoViewport viewport, Transform displayTransform)
+            {
+                ProjectedGridClipper clipper = new ProjectedGridClipper();
+                clipper._displayTransform = displayTransform;
+                if (viewport == null)
+                    return clipper;
+
+                double left;
+                double right;
+                double bottom;
+                double top;
+                double near;
+                double far;
+                if (!viewport.GetFrustum(out left, out right, out bottom, out top, out near, out far))
+                    return clipper;
+
+                Vector3d direction = viewport.CameraDirection;
+                if (!direction.Unitize() || direction.IsZero)
+                    return clipper;
+
+                Transform inverse;
+                if (!displayTransform.TryGetInverse(out inverse))
+                    return clipper;
+
+                double xPadding = Math.Max(1e-6, Math.Abs(right - left) * 1e-7);
+                double yPadding = Math.Max(1e-6, Math.Abs(top - bottom) * 1e-7);
+                double zPadding = Math.Max(1e-6, Math.Abs(far - near) * 1e-7);
+
+                clipper._inverseDisplayTransform = inverse;
+                clipper._origin = viewport.CameraLocation;
+                clipper._x = viewport.CameraX;
+                clipper._y = viewport.CameraY;
+                clipper._direction = direction;
+                clipper._left = Math.Min(left, right) - xPadding;
+                clipper._right = Math.Max(left, right) + xPadding;
+                clipper._bottom = Math.Min(bottom, top) - yPadding;
+                clipper._top = Math.Max(bottom, top) + yPadding;
+                clipper._near = Math.Min(near, far) - zPadding;
+                clipper._far = Math.Max(near, far) + zPadding;
+                clipper._canClip = IsFinite(clipper._left)
+                    && IsFinite(clipper._right)
+                    && IsFinite(clipper._bottom)
+                    && IsFinite(clipper._top)
+                    && IsFinite(clipper._near)
+                    && IsFinite(clipper._far);
+                return clipper;
+            }
+
+            internal bool TryClip(
+                Point3d from,
+                Point3d to,
+                out Point3d clippedFrom,
+                out Point3d clippedTo)
+            {
+                clippedFrom = from;
+                clippedTo = to;
+                if (!_canClip)
+                    return true;
+
+                Point3d displayFrom = _displayTransform * from;
+                Point3d displayTo = _displayTransform * to;
+                double ax;
+                double ay;
+                double az;
+                double bx;
+                double by;
+                double bz;
+                ToCameraCoordinates(displayFrom, out ax, out ay, out az);
+                ToCameraCoordinates(displayTo, out bx, out by, out bz);
+
+                double start = 0.0;
+                double end = 1.0;
+                if (!ClipAxis(ax, bx - ax, _left, _right, ref start, ref end)
+                    || !ClipAxis(ay, by - ay, _bottom, _top, ref start, ref end)
+                    || !ClipAxis(az, bz - az, _near, _far, ref start, ref end)
+                    || end - start < 1e-9)
+                    return false;
+
+                double cx = ax + (bx - ax) * start;
+                double cy = ay + (by - ay) * start;
+                double cz = az + (bz - az) * start;
+                double dx = ax + (bx - ax) * end;
+                double dy = ay + (by - ay) * end;
+                double dz = az + (bz - az) * end;
+
+                Point3d clippedDisplayFrom = FromCameraCoordinates(cx, cy, cz);
+                Point3d clippedDisplayTo = FromCameraCoordinates(dx, dy, dz);
+                clippedFrom = _inverseDisplayTransform * clippedDisplayFrom;
+                clippedTo = _inverseDisplayTransform * clippedDisplayTo;
+                return clippedFrom.IsValid && clippedTo.IsValid;
+            }
+
+            private void ToCameraCoordinates(Point3d point, out double x, out double y, out double depth)
+            {
+                Vector3d delta = point - _origin;
+                x = delta * _x;
+                y = delta * _y;
+                depth = delta * _direction;
+            }
+
+            private Point3d FromCameraCoordinates(double x, double y, double depth)
+            {
+                return _origin + _x * x + _y * y + _direction * depth;
+            }
+
+            private static bool ClipAxis(
+                double startValue,
+                double delta,
+                double minimum,
+                double maximum,
+                ref double start,
+                ref double end)
+            {
+                if (Math.Abs(delta) < 1e-12)
+                    return startValue >= minimum && startValue <= maximum;
+
+                double first = (minimum - startValue) / delta;
+                double second = (maximum - startValue) / delta;
+                if (first > second)
+                {
+                    double temporary = first;
+                    first = second;
+                    second = temporary;
+                }
+
+                start = Math.Max(start, first);
+                end = Math.Min(end, second);
+                return start <= end;
+            }
+        }
+        /// <summary>
+        /// Draws the visual-only warning chrome for sheared projections in screen space.
+        /// </summary>
+        /// <param name="e">Display-pipeline event arguments.</param>
+        private static void DrawPreviewOnlyWarning(DrawEventArgs e)
+        {
+            Size size = e.Viewport.Size;
+            if (size.Width < 80 || size.Height < 48)
+                return;
+
+            System.Drawing.Color warning = System.Drawing.Color.FromArgb(255, 204, 0);
+            System.Drawing.Rectangle border = new System.Drawing.Rectangle(1, 1, size.Width - 3, size.Height - 3);
+            e.Display.Draw2dRectangle(border, warning, 2, System.Drawing.Color.Transparent);
+
+            const string text = "PREVIEW ONLY — input is not projection-accurate";
+            const int textHeight = 12;
+            var anchor = new Point2d(size.Width * 0.5, 31.0);
+            System.Drawing.Rectangle measured = e.Display.Measure2dText(text, anchor, true, 0.0, textHeight, "Arial");
+            if (measured.IsEmpty)
+                return;
+
+            measured.Inflate(7, 3);
+            e.Display.Draw2dRectangle(
+                measured,
+                warning,
+                1,
+                System.Drawing.Color.FromArgb(235, 255, 244, 170));
+            e.Display.Draw2dText(text, System.Drawing.Color.Black, anchor, true, textHeight, "Arial");
+        }
+
+        private static void DrawProjectedWorldAxes(DrawEventArgs e, ProjectedViewportState state)
+        {
+            Size size = e.Viewport.Size;
+            if (size.Width < 32 || size.Height < 32)
+                return;
+
+            const float originX = 24.0f;
+            float originY = size.Height - 24.0f;
+            const double axisLength = 23.0;
+
+            // Draw back-to-front so the red X axis remains visually dominant, matching Rhino's icon.
+            DrawProjectedAxis(e, state, 2, "z", originX, originY, axisLength);
+            DrawProjectedAxis(e, state, 1, "y", originX, originY, axisLength);
+            DrawProjectedAxis(e, state, 0, "x", originX, originY, axisLength);
+        }
+
+        private static void DrawProjectedAxis(
+            DrawEventArgs e,
+            ProjectedViewportState state,
+            int axisIndex,
+            string label,
+            float originX,
+            float originY,
+            double axisLength)
+        {
+            double sheetU;
+            double sheetV;
+            switch (axisIndex)
+            {
+                case 0:
+                    sheetU = state.DisplayTransform.M00;
+                    sheetV = state.DisplayTransform.M10;
+                    break;
+                case 1:
+                    sheetU = state.DisplayTransform.M01;
+                    sheetV = state.DisplayTransform.M11;
+                    break;
+                default:
+                    sheetU = state.DisplayTransform.M02;
+                    sheetV = state.DisplayTransform.M12;
+                    break;
+            }
+
+            // Sheet +v is up, while viewport 2D coordinates increase downward.
+            double dx = sheetU;
+            double dy = -sheetV;
+            double length = Math.Sqrt(dx * dx + dy * dy);
+            Color color = GetWorldAxisColor(e.Display, axisIndex);
+
+            if (length < 1e-6)
+            {
+                // An axis parallel to the viewing direction projects to a point.
+                e.Display.Draw2dText(label, color, new Point2d(originX, originY - 3.0), true, 10, "Arial");
+                return;
+            }
+
+            double endX = originX + dx / length * axisLength;
+            double endY = originY + dy / length * axisLength;
+            e.Display.Draw2dLine(
+                new PointF(originX, originY),
+                new PointF((float)endX, (float)endY),
+                color,
+                1.35f);
+
+            Size size = e.Viewport.Size;
+            double labelX = Math.Max(4.0, Math.Min(size.Width - 4.0, endX + dx / length * 5.0));
+            double labelY = Math.Max(7.0, Math.Min(size.Height - 4.0, endY + dy / length * 5.0));
+            e.Display.Draw2dText(label, color, new Point2d(labelX, labelY), true, 10, "Arial");
+        }
+
+        private static Color GetWorldAxisColor(DisplayPipeline dp, int axisIndex)
+        {
+            DisplayPipelineAttributes.ViewDisplayAttributes attrs = dp.DisplayPipelineAttributes.ViewSpecificAttributes;
+            Color color;
+            switch (axisIndex)
+            {
+                case 0:
+                    color = attrs.WorldAxisColorX;
+                    if (color.A == 0)
+                        color = AppearanceSettings.WorldCoordIconXAxisColor;
+                    return color;
+                case 1:
+                    color = attrs.WorldAxisColorY;
+                    if (color.A == 0)
+                        color = AppearanceSettings.WorldCoordIconYAxisColor;
+                    return color;
+                default:
+                    color = attrs.WorldAxisColorZ;
+                    if (color.A == 0)
+                        color = AppearanceSettings.WorldCoordIconZAxisColor;
+                    return color;
+            }
+        }
+
+        private void RequestPark(ProjectedViewportState state)
+        {
+            if (state.ParkPending)
+                return;
+
+            state.ParkPending = true;
+            RhinoApp.Idle += state.OnIdle;
+        }
+
+        private static void Park(ProjectedViewportState state, RhinoView view)
+        {
+            if (state.NavigationGestureActive)
+                return;
+
+            RhinoDoc doc = state.Document;
+            RhinoViewport vp = view.ActiveViewport;
+            if (doc == null || vp == null)
+                return;
+
+            // Camera direction/up locks should prevent rotation input. This is a defensive
+            // restoration for plug-ins, scripts, or legacy navigation paths that bypass them.
+            ProjectionCamera.EnforceObliqueSheetOrientation(vp);
+
+            BoundingBox box = BoundingBox.Empty;
+            BoundingBox model = doc.Objects.BoundingBoxVisible;
+            if (model.IsValid)
+            {
+                NormalizeProjectionDepth(state, model);
+                box.Union(model);
+                BoundingBox projected = model;
+                projected.Transform(state.ProjectionTransform);
+                box.Union(projected);
+            }
+
+            if (!box.IsValid)
+                return;
+
+            box.Inflate(0.25 * box.Diagonal.Length + 1.0);
+
+            bool cameraIsVirtual = state.CameraIsVirtual;
+            bool captureVirtualCamera = cameraIsVirtual || state.VirtualCamera == null || state.VirtualCamera.Disposed;
+            CameraFrame before = CameraFrame.Of(vp);
+            if (captureVirtualCamera)
+                state.ReplaceVirtualCamera(vp);
+
+            vp.ZoomBoundingBox(box);
+            ProjectionCamera.AlignTargetWithViewDirection(vp, box);
+            CameraFrame after = CameraFrame.Of(vp);
+
+            Transform parkingCompensation = CameraFrame.Map(after, before);
+            state.ViewTransform = cameraIsVirtual
+                ? parkingCompensation
+                : parkingCompensation * state.ViewTransform;
+            state.ParkBox = box;
+            state.ParkFrame = after;
+            state.Parked = true;
+            state.CameraIsVirtual = false;
+            state.UpdateDisplayTransform();
+
+            view.Redraw();
+        }
+
+        private void BeginNavigation(MouseCallbackEventArgs e)
+        {
+            bool rotationCommandGesture = ProjectionNavigation.IsRotationCommandRunning()
+                && (e.MouseButton & MouseButton.Left) != MouseButton.None;
+            bool mouseNavigationGesture = (e.MouseButton & (MouseButton.Right | MouseButton.Middle)) != MouseButton.None;
+            if (!rotationCommandGesture && !mouseNavigationGesture)
+                return;
+
+            RhinoView view = e.View;
+            RhinoViewport vp = view != null ? view.ActiveViewport : null;
+            ProjectedViewportState state;
+            if (!TryGetState(vp, out state) || state.NavigationGestureActive)
+                return;
+
+            // Do not unpark the camera. Rhino's own Pan tool already navigates the parked
+            // camera correctly, and restoring a separate virtual camera here makes right-button
+            // navigation recenter when the gesture is re-parked. The callback only brackets the
+            // gesture so the camera is not parked again until mouse-up; the navigation delta is
+            // then folded into the view compensation exactly like the native Pan tool path.
+            state.NavigationGestureActive = true;
+            state.NavigationGestureButton = e.MouseButton;
+        }
+
+        private void EndNavigation(MouseCallbackEventArgs e)
+        {
+            RhinoView view = e.View;
+            RhinoViewport vp = view != null ? view.ActiveViewport : null;
+            ProjectedViewportState state;
+            if (!TryGetState(vp, out state) || !state.NavigationGestureActive)
+                return;
+
+            state.NavigationGestureActive = false;
+            state.NavigationGestureButton = MouseButton.None;
+            RequestPark(state);
+        }
+
+        private static bool ApplyViewProjection(RhinoViewport vp, ViewportInfo info)
+        {
+            if (vp == null || info == null || info.Disposed)
+                return false;
+
+            bool applied = vp.SetViewProjection(info, false);
+
+            // SetViewProjection does not reliably round-trip the target through every Rhino
+            // version. Rhino's navigation code expects camera location, direction and target
+            // to be coherent, so restore the snapshot target explicitly without moving the camera.
+            vp.SetCameraTarget(info.TargetPoint, false);
+            return applied;
+        }
+
+        private static bool IsFinite(double value)
+        {
+            return !double.IsNaN(value) && !double.IsInfinity(value);
+        }
+
+        /// <summary>Converts the Rhino-free matrix representation to a Rhino transform.</summary>
+        /// <param name="m">Matrix to convert.</param>
         internal static Transform ToTransform(Matrix4 m)
         {
             Transform t = Transform.Identity;
@@ -156,6 +1024,176 @@ namespace ParallelProjToolkit.Core
             t.M20 = m.M20; t.M21 = m.M21; t.M22 = m.M22; t.M23 = m.M23;
             t.M30 = m.M30; t.M31 = m.M31; t.M32 = m.M32; t.M33 = m.M33;
             return t;
+        }
+
+        /// <summary>
+        /// Observes viewport mouse gestures without canceling them. The callback exists only
+        /// to bracket native pan/zoom input so camera re-parking is deferred until mouse-up.
+        /// </summary>
+        private sealed class NavigationMouseCallback : MouseCallback
+        {
+            private readonly ProjectionConduit _owner;
+
+            internal NavigationMouseCallback(ProjectionConduit owner)
+            {
+                _owner = owner;
+            }
+
+            /// <inheritdoc />
+            protected override void OnMouseDown(MouseCallbackEventArgs e)
+            {
+                _owner.BeginNavigation(e);
+            }
+
+            /// <inheritdoc />
+            protected override void OnEndMouseUp(MouseCallbackEventArgs e)
+            {
+                _owner.EndNavigation(e);
+            }
+        }
+
+        /// <summary>
+        /// Mutable render state for one projected viewport. Keeping this per viewport is the
+        /// architectural invariant that prevents transform pushes and virtual navigation from
+        /// leaking across simultaneously redrawn views.
+        /// </summary>
+        private sealed class ProjectedViewportState
+        {
+            internal ProjectedViewportState(Guid viewportId)
+            {
+                ViewportId = viewportId;
+                CanonicalProjectionTransform = Transform.Identity;
+                ProjectionTransform = Transform.Identity;
+                ViewTransform = Transform.Identity;
+                DisplayTransform = Transform.Identity;
+            }
+
+            internal Guid ViewportId { get; }
+            internal RhinoDoc Document { get; set; }
+            internal bool Active { get; set; }
+            internal Transform CanonicalProjectionTransform { get; set; }
+            internal Transform ProjectionTransform { get; set; }
+            internal Transform ViewTransform { get; set; }
+            internal Transform DisplayTransform { get; private set; }
+            internal int PushCount { get; set; }
+            internal bool Parked { get; set; }
+            internal bool ParkPending { get; set; }
+            internal BoundingBox ParkBox { get; set; } = BoundingBox.Empty;
+            internal CameraFrame ParkFrame { get; set; }
+
+            internal bool NativeVisibilityCaptured { get; set; }
+            internal bool SavedConstructionGridVisible { get; set; }
+            internal bool SavedConstructionAxesVisible { get; set; }
+            internal bool SavedWorldAxesVisible { get; set; }
+            internal bool FrameDisplayDrawGrid { get; set; }
+            internal bool FrameDisplayDrawGridAxes { get; set; }
+            internal bool FrameDisplayDrawZAxis { get; set; }
+
+#if DEBUG
+            internal bool FrameDisplayDrawWorldAxes { get; set; }
+            internal bool ForegroundDrawWorldAxes { get; set; }
+#endif
+
+            internal ViewportInfo VirtualCamera { get; private set; }
+            internal bool CameraIsVirtual { get; set; }
+            internal bool NavigationGestureActive { get; set; }
+            internal MouseButton NavigationGestureButton { get; set; }
+
+            internal void ReplaceVirtualCamera(RhinoViewport vp)
+            {
+                DisposeVirtualCamera();
+                if (vp != null)
+                    VirtualCamera = new ViewportInfo(vp);
+            }
+
+            internal void DisposeVirtualCamera()
+            {
+                if (VirtualCamera == null)
+                    return;
+
+                VirtualCamera.Dispose();
+                VirtualCamera = null;
+            }
+
+            internal void UpdateDisplayTransform()
+            {
+                DisplayTransform = ViewTransform * ProjectionTransform;
+            }
+
+            internal void OnIdle(object sender, EventArgs e)
+            {
+                RhinoApp.Idle -= OnIdle;
+                ParkPending = false;
+                if (!Active || Document == null)
+                    return;
+
+                RhinoView view = Document.Views.Find(ViewportId);
+                if (view != null)
+                    Park(this, view);
+            }
+        }
+
+        /// <summary>
+        /// Parallel-camera frame used to move user zoom/pan from the parked real camera into
+        /// the virtual view transform without changing the image on screen.
+        /// </summary>
+        private struct CameraFrame
+        {
+            internal Point3d O;
+            internal Vector3d X;
+            internal Vector3d Y;
+            internal double L;
+            internal double R;
+            internal double B;
+            internal double T;
+            internal double Near;
+            internal double Far;
+
+            internal static CameraFrame Of(RhinoViewport vp)
+            {
+                CameraFrame f = new CameraFrame { O = vp.CameraLocation, X = vp.CameraX, Y = vp.CameraY };
+                vp.GetFrustum(out f.L, out f.R, out f.B, out f.T, out f.Near, out f.Far);
+                return f;
+            }
+
+            internal bool SameAs(CameraFrame other)
+            {
+                double tolerance = 1e-9 * (Math.Abs(R - L) + Math.Abs(T - B) + 1.0);
+                return O.DistanceTo(other.O) <= tolerance
+                    && Math.Abs(L - other.L) <= tolerance
+                    && Math.Abs(R - other.R) <= tolerance
+                    && Math.Abs(B - other.B) <= tolerance
+                    && Math.Abs(T - other.T) <= tolerance
+                    && Math.Abs(Near - other.Near) <= tolerance
+                    && Math.Abs(Far - other.Far) <= tolerance
+                    && (X - other.X).Length <= 1e-9
+                    && (Y - other.Y).Length <= 1e-9;
+            }
+
+            /// <summary>
+            /// Returns the world transform <c>a</c> for which a-screen(a p) equals b-screen(p),
+            /// with depth along the view direction unchanged. Both frames must share orientation;
+            /// parking only zooms and pans the fixed projection camera.
+            /// </summary>
+            internal static Transform Map(CameraFrame a, CameraFrame b)
+            {
+                double kx = (a.R - a.L) / (b.R - b.L);
+                double ky = (a.T - a.B) / (b.T - b.B);
+                Vector3d deltaOrigin = a.O - b.O;
+                double cx = a.L + kx * (deltaOrigin * a.X - b.L);
+                double cy = a.B + ky * (deltaOrigin * a.Y - b.B);
+
+                Transform d = Transform.Identity;
+                d.M00 = kx;
+                d.M03 = cx;
+                d.M11 = ky;
+                d.M13 = cy;
+
+                Plane cameraPlane = new Plane(a.O, a.X, a.Y);
+                return Transform.PlaneToPlane(Plane.WorldXY, cameraPlane)
+                    * d
+                    * Transform.PlaneToPlane(cameraPlane, Plane.WorldXY);
+            }
         }
     }
 }

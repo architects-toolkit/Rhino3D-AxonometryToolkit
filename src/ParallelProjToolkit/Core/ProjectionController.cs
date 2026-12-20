@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Rhino;
 using Rhino.Display;
+using Rhino.DocObjects;
 using Rhino.Geometry;
 
 namespace ParallelProjToolkit.Core
@@ -11,12 +12,19 @@ namespace ParallelProjToolkit.Core
     /// </summary>
     public sealed class ProjectionSettings
     {
+        /// <summary>Viewport that owns these settings.</summary>
         public Guid ViewportId { get; set; } = Guid.Empty;
+
+        /// <summary>Currently applied projection specification, or null when disabled.</summary>
         public ProjectionPreset Active { get; set; }
+
+        /// <summary>Whether a projection is currently enabled for the viewport.</summary>
         public bool Enabled { get; set; }
 
-        /// <summary>True when the active projection is applied through the display conduit
-        /// (visual-only; snapping/modeling inaccurate). False for camera-based axonometric.</summary>
+        /// <summary>
+        /// True when the active projection is applied through the display conduit
+        /// (visual-only; snapping/modeling inaccurate). False for camera-based axonometric.
+        /// </summary>
         public bool IsVisualOnly => Enabled && Active != null && !Active.IsShearFree;
     }
 
@@ -29,53 +37,77 @@ namespace ParallelProjToolkit.Core
     /// </summary>
     public sealed class ProjectionController
     {
+        /// <summary>Shared projection controller instance.</summary>
         public static ProjectionController Instance { get; } = new ProjectionController();
 
         private readonly Dictionary<Guid, ProjectionSettings> _settings = new Dictionary<Guid, ProjectionSettings>();
-        private readonly Dictionary<Guid, Transform> _savedCamera = new Dictionary<Guid, Transform>();
+        private readonly Dictionary<Guid, CameraSnapshot> _savedCamera = new Dictionary<Guid, CameraSnapshot>();
+        private readonly Dictionary<Guid, string> _savedViewportNames = new Dictionary<Guid, string>();
 
         private ProjectionController() { }
 
+        /// <summary>Raised after projection settings have been applied or cleared.</summary>
         public event EventHandler SettingsChanged;
 
+        /// <summary>Gets or creates the projection settings object for a viewport.</summary>
+        /// <param name="viewportId">Viewport identifier.</param>
         public ProjectionSettings ForViewport(Guid viewportId)
         {
-            ProjectionSettings s;
-            if (!_settings.TryGetValue(viewportId, out s))
+            ProjectionSettings settings;
+            if (!_settings.TryGetValue(viewportId, out settings))
             {
-                s = new ProjectionSettings { ViewportId = viewportId };
-                _settings[viewportId] = s;
+                settings = new ProjectionSettings { ViewportId = viewportId };
+                _settings[viewportId] = settings;
             }
-            return s;
+            return settings;
+        }
+
+        /// <summary>Attempts to read existing projection settings without creating a state entry.</summary>
+        /// <param name="viewportId">Viewport identifier.</param>
+        /// <param name="settings">Existing settings when present.</param>
+        internal bool TryGetViewportSettings(Guid viewportId, out ProjectionSettings settings)
+        {
+            return _settings.TryGetValue(viewportId, out settings);
         }
 
         /// <summary>Applies (or re-applies) the given projection to the viewport.</summary>
+        /// <param name="doc">Document that owns the view.</param>
+        /// <param name="view">View whose active viewport receives the projection.</param>
+        /// <param name="preset">Projection specification to apply.</param>
         public void Apply(RhinoDoc doc, RhinoView view, ProjectionPreset preset)
         {
             if (doc == null || view == null || preset == null)
                 return;
 
             RhinoViewport vp = view.ActiveViewport;
+            if (vp == null)
+                return;
+
             ProjectionSettings settings = ForViewport(vp.Id);
+            bool hadProjection = settings.Enabled && settings.Active != null;
+            if (!hadProjection)
+            {
+                RememberCamera(vp);
+                RememberViewportName(vp);
+            }
+
             settings.Active = preset.Clone();
             settings.Enabled = true;
+            vp.Name = ProjectionPresets.DisplayNameFor(preset);
 
+            BoundingBox focusBox = doc.Objects.BoundingBoxVisible;
             if (preset.IsShearFree)
             {
-                ProjectionConduit.Instance.ClearViewport(vp.Id);
-                ApplyCamera(vp, preset);
+                ProjectionConduit.Instance.ClearViewport(vp.Id, view);
+                ApplyCamera(vp, preset, focusBox);
             }
             else
             {
-                RestoreCameraIfSaved(vp);
-                vp.ChangeToParallelProjection(true);
-                // Oblique projections need a camera looking straight at the sheet plane.
-                // The conduit shear is defined for a top-view camera looking down -Z.
-                Point3d loc = vp.CameraLocation;
-                vp.SetCameraDirection(new Vector3d(0.0, 0.0, -1.0), false);
-                vp.SetCameraLocation(new Point3d(loc.X, loc.Y, loc.Z), false);
-                vp.CameraUp = new Vector3d(0.0, 1.0, 0.0);
-                ProjectionConduit.Instance.SetProjection(vp.Id, preset);
+                bool hadConduitProjection = ProjectionConduit.Instance.HasProjection(vp.Id);
+                ProjectionCamera.EnsureObliqueSheetCamera(vp, focusBox);
+                ProjectionConduit.Instance.SetProjection(doc, view, preset, hadConduitProjection);
+                if (!hadConduitProjection)
+                    ProjectionConduit.Instance.ZoomProjectionExtents(doc, view);
             }
 
             view.Redraw();
@@ -83,13 +115,21 @@ namespace ParallelProjToolkit.Core
         }
 
         /// <summary>Removes any projection from the viewport, restoring the camera if needed.</summary>
+        /// <param name="doc">Document that owns the view.</param>
+        /// <param name="view">View to clear.</param>
         public void Clear(RhinoDoc doc, RhinoView view)
         {
             if (view == null)
                 return;
+
             RhinoViewport vp = view.ActiveViewport;
-            ProjectionConduit.Instance.ClearViewport(vp.Id);
+            if (vp == null)
+                return;
+
+            ProjectionConduit.Instance.ClearViewport(vp.Id, view);
             RestoreCameraIfSaved(vp);
+            RestoreViewportNameIfSaved(vp);
+
             ProjectionSettings settings = ForViewport(vp.Id);
             settings.Enabled = false;
             settings.Active = null;
@@ -97,46 +137,105 @@ namespace ParallelProjToolkit.Core
             RaiseChanged();
         }
 
-        private void ApplyCamera(RhinoViewport vp, ProjectionPreset preset)
+        private void ApplyCamera(RhinoViewport vp, ProjectionPreset preset, BoundingBox focusBox)
         {
-            double[] cx, cy, cd;
+            double[] cameraX;
+            double[] cameraY;
+            double[] cameraDirection;
             if (!ProjectionMath.TryGetAxonometricCamera(
                     preset.ThetaX, preset.ThetaY, preset.ThetaZ, preset.Kx, preset.Ky, preset.Kz,
-                    out cx, out cy, out cd))
+                    out cameraX, out cameraY, out cameraDirection))
                 return;
 
-            RememberCamera(vp);
-
-            vp.ChangeToParallelProjection(true);
-            Vector3d dir = new Vector3d(cd[0], cd[1], cd[2]);
-            Vector3d up = new Vector3d(cy[0], cy[1], cy[2]);
-            vp.SetCameraDirection(dir, false);
-            vp.CameraUp = up;
+            Vector3d direction = new Vector3d(cameraDirection[0], cameraDirection[1], cameraDirection[2]);
+            Vector3d up = new Vector3d(cameraY[0], cameraY[1], cameraY[2]);
+            ProjectionCamera.ApplyOrientation(vp, direction, up, focusBox);
             vp.ZoomExtents();
+            ProjectionCamera.AlignTargetWithViewDirection(vp, focusBox);
         }
 
         private void RememberCamera(RhinoViewport vp)
         {
             if (_savedCamera.ContainsKey(vp.Id))
                 return;
-            // Store the camera frame as a plane-to-plane restorable transform snapshot:
-            // for v1 we only remember that a camera existed; restoration reverts to a
-            // default top parallel view (refinement: full frustum persistence).
-            _savedCamera[vp.Id] = Transform.Identity;
+
+            _savedCamera[vp.Id] = CameraSnapshot.Capture(vp);
+        }
+
+        private void RememberViewportName(RhinoViewport vp)
+        {
+            if (!_savedViewportNames.ContainsKey(vp.Id))
+                _savedViewportNames[vp.Id] = vp.Name;
+        }
+
+        private void RestoreViewportNameIfSaved(RhinoViewport vp)
+        {
+            string name;
+            if (!_savedViewportNames.TryGetValue(vp.Id, out name))
+                return;
+
+            _savedViewportNames.Remove(vp.Id);
+            vp.Name = name;
         }
 
         private void RestoreCameraIfSaved(RhinoViewport vp)
         {
-            // v1: restoring means removing the conduit override; the viewport keeps a normal
-            // parallel camera. Full camera restoration is a refinement tracked in the plan.
+            CameraSnapshot snapshot;
+            if (!_savedCamera.TryGetValue(vp.Id, out snapshot))
+                return;
+
             _savedCamera.Remove(vp.Id);
+            using (snapshot)
+                snapshot.Restore(vp);
         }
 
         private void RaiseChanged()
         {
-            EventHandler h = SettingsChanged;
-            if (h != null)
-                h(this, EventArgs.Empty);
+            EventHandler handler = SettingsChanged;
+            if (handler != null)
+                handler(this, EventArgs.Empty);
+        }
+
+        /// <summary>
+        /// Full camera/frustum snapshot. Parking and projection-camera placement are internal
+        /// implementation details; clearing a projection must return the user's viewport to
+        /// the camera state it had before the first projection was applied.
+        /// </summary>
+        private sealed class CameraSnapshot : IDisposable
+        {
+            private ViewportInfo _projection;
+
+            private CameraSnapshot(ViewportInfo projection, Point3d targetPoint)
+            {
+                _projection = projection;
+                TargetPoint = targetPoint;
+            }
+
+            private Point3d TargetPoint { get; }
+
+            internal static CameraSnapshot Capture(RhinoViewport vp)
+            {
+                return new CameraSnapshot(new ViewportInfo(vp), vp.CameraTarget);
+            }
+
+            internal void Restore(RhinoViewport vp)
+            {
+                if (_projection == null || _projection.Disposed)
+                    return;
+
+                vp.SetViewProjection(_projection, false);
+                vp.SetCameraTarget(TargetPoint, false);
+            }
+
+            /// <inheritdoc />
+            public void Dispose()
+            {
+                if (_projection == null)
+                    return;
+
+                _projection.Dispose();
+                _projection = null;
+            }
         }
     }
 }

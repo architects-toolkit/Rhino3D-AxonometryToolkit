@@ -1,9 +1,8 @@
 using System.Collections.Generic;
+using ParallelProjToolkit.Core;
 using Rhino;
 using Rhino.Commands;
 using Rhino.DocObjects;
-using Rhino.Input.Custom;
-using ParallelProjToolkit.Core;
 
 namespace ParallelProjToolkit.Commands
 {
@@ -48,39 +47,15 @@ namespace ParallelProjToolkit.Commands
                 return Result.Failure;
             }
 
-            GetObject go = new GetObject();
-            go.SetCommandPrompt("Select objects to draw. Press Enter for all visible objects");
-            go.GeometryFilter =
-                ObjectType.Point | ObjectType.PointSet | ObjectType.Curve |
-                ObjectType.Surface | ObjectType.PolysrfFilter | ObjectType.Extrusion |
-                ObjectType.Mesh | ObjectType.SubD | ObjectType.InstanceReference;
-            go.GroupSelect = true;
-            go.SubObjectSelect = false;
-            go.EnablePreSelect(true, true);
-            go.AcceptNothing(true);
-
+            // Interactive picking is unreliable in visual-only oblique viewports. Use the
+            // current selection when the user prepared one in a normal viewport; otherwise
+            // draw every visible object without prompting.
             List<RhinoObject> sources = new List<RhinoObject>();
-            for (;;)
-            {
-                Rhino.Input.GetResult res = go.GetMultiple(1, 0);
-                if (res == Rhino.Input.GetResult.Nothing)
-                {
-                    sources.AddRange(ProjectionMake2D.AllVisibleObjects(doc));
-                    break;
-                }
-                if (res == Rhino.Input.GetResult.Object)
-                {
-                    foreach (ObjRef r in go.Objects())
-                    {
-                        RhinoObject o = r.Object();
-                        if (o != null)
-                            sources.Add(o);
-                    }
-                    break;
-                }
-                if (res != Rhino.Input.GetResult.Option)
-                    return go.CommandResult();
-            }
+            IEnumerable<RhinoObject> selected = doc.Objects.GetSelectedObjects(false, false);
+            if (selected != null)
+                sources.AddRange(selected);
+            if (sources.Count == 0)
+                sources.AddRange(ProjectionMake2D.AllVisibleObjects(doc));
 
             if (sources.Count == 0)
             {

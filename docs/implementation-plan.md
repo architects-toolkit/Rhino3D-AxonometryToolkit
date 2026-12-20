@@ -14,7 +14,7 @@ src/
       ProjectionController.cs      Per-viewport projection state, apply/clear orchestration, viewport renaming
       ProjectionCamera.cs          Camera placement for shear-free (pure axonometric) projections
       ProjectionConduit.cs         Visual-only display conduit: camera parking, virtual view transform,
-                                   projected grid/axis drawing, preview-only chrome
+                                   projected grid/axis drawing, visual-only warning chrome with exit button
       ProjectionNavigation.cs      Shared viewport orbit/pan input policy for camera and conduit projections
       ProjectionMake2D.cs          Hidden-line generation through the projection matrix
     Commands/                      ParallelProjection, ParallelProjectionPanel, ParallelProjectionMake2D

@@ -5,7 +5,7 @@ A Rhino plug-in that renders viewports in customizable parallel projections: ort
 - Preset buttons for common named projections applied to the active viewport.
 - An interactive side panel with draggable 2D axis indicators (X red, Y green, Z blue), numeric angle input (measured from vertical, Z = 0° by default), and a per-axis reduction coefficient.
 - Non-destructive: geometry is never modified; the projection is applied visually to the viewport.
-- Orthographic presets use a real parallel camera, so the viewport stays fully modelable. True oblique projections cannot be represented by any camera: those viewports are visual-only previews (marked with a yellow border) with projected grid and axes, and orbit input is converted to pan so the projection orientation stays fixed.
+- Orthographic presets use a real parallel camera, so the viewport stays fully modelable. True oblique projections cannot be represented by any camera: those viewports are visual-only previews (yellow border plus a warning bar with an exit button that restores the previous view) with projected grid and axes, and orbit input is converted to pan so the projection orientation stays fixed.
 
 ## Status
 

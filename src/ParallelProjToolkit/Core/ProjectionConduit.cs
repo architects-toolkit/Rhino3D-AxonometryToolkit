@@ -416,7 +416,7 @@ namespace ParallelProjToolkit.Core
             Pop(e.Display, state);
             if (state.SavedWorldAxesVisible)
                 DrawProjectedWorldAxes(e, state);
-            DrawPreviewOnlyWarning(e);
+            DrawVisualOnlyWarning(e, state);
             Push(e.Display, state);
         }
 
@@ -774,12 +774,18 @@ namespace ParallelProjToolkit.Core
             }
         }
         /// <summary>
-        /// Draws the visual-only warning chrome for sheared projections in screen space.
+        /// Draws the visual-only warning chrome for sheared projections in screen space: a
+        /// filled yellow bar with the warning text and an exit button that returns the
+        /// viewport to its pre-projection state when clicked. The exit button rectangle is
+        /// cached on the viewport state for hit-testing because measuring text is only
+        /// possible here, inside the display pipeline.
         /// </summary>
         /// <param name="e">Display-pipeline event arguments.</param>
-        private static void DrawPreviewOnlyWarning(DrawEventArgs e)
+        /// <param name="state">Per-viewport projection state that receives the cached exit rectangle.</param>
+        private static void DrawVisualOnlyWarning(DrawEventArgs e, ProjectedViewportState state)
         {
             Size size = e.Viewport.Size;
+            state.ExitButtonRect = System.Drawing.Rectangle.Empty;
             if (size.Width < 80 || size.Height < 48)
                 return;
 
@@ -787,20 +793,65 @@ namespace ParallelProjToolkit.Core
             System.Drawing.Rectangle border = new System.Drawing.Rectangle(1, 1, size.Width - 3, size.Height - 3);
             e.Display.Draw2dRectangle(border, warning, 2, System.Drawing.Color.Transparent);
 
-            const string text = "PREVIEW ONLY — input is not projection-accurate";
-            const int textHeight = 12;
-            var anchor = new Point2d(size.Width * 0.5, 31.0);
-            System.Drawing.Rectangle measured = e.Display.Measure2dText(text, anchor, true, 0.0, textHeight, "Arial");
-            if (measured.IsEmpty)
+            const string text = "VISUAL-ONLY — snapping and modeling are inaccurate in this viewport";
+            const string exitText = "Exit";
+            const int textHeight = 13;
+            const int padH = 16;
+            const int padV = 9;
+
+            var measureAnchor = new Point2d(size.Width * 0.5, 30.0);
+            System.Drawing.Rectangle measuredText = e.Display.Measure2dText(text, measureAnchor, true, 0.0, textHeight, "Arial");
+            System.Drawing.Rectangle measuredExit = e.Display.Measure2dText(exitText, measureAnchor, true, 0.0, textHeight, "Arial");
+            if (measuredText.IsEmpty || measuredExit.IsEmpty)
                 return;
 
-            measured.Inflate(7, 3);
-            e.Display.Draw2dRectangle(
-                measured,
-                warning,
-                1,
-                System.Drawing.Color.FromArgb(235, 255, 244, 170));
-            e.Display.Draw2dText(text, System.Drawing.Color.Black, anchor, true, textHeight, "Arial");
+            // Widths come from the measured text, but the bar height uses the specified
+            // text height directly: Measure2dText does not return a reliable pixel height
+            // across pipeline implementations, which would collapse the vertical padding.
+            int messageWidth = measuredText.Width + 2 * padH;
+            int exitWidth = measuredExit.Width + 2 * padH;
+            int barHeight = textHeight + 2 * padV;
+            int barWidth = messageWidth + exitWidth;
+            if (barWidth > size.Width - 12)
+                return;
+
+            int barLeft = (size.Width - barWidth) / 2;
+            const int barTop = 14;
+            var barRect = new System.Drawing.Rectangle(barLeft, barTop, barWidth, barHeight);
+            var exitRect = new System.Drawing.Rectangle(barLeft + messageWidth, barTop, exitWidth, barHeight);
+
+            // Solid warning-yellow bar; the exit segment darkens on hover/press so the
+            // button reads as interactive chrome rather than as part of the message.
+            System.Drawing.Color frame = System.Drawing.Color.FromArgb(154, 123, 0);
+            e.Display.Draw2dRectangle(barRect, frame, 1, warning);
+            if (state.ExitButtonPressed)
+                e.Display.Draw2dRectangle(exitRect, frame, 1, System.Drawing.Color.FromArgb(214, 168, 0));
+            else if (state.ExitButtonHovered)
+                e.Display.Draw2dRectangle(exitRect, frame, 1, System.Drawing.Color.FromArgb(235, 184, 0));
+
+            e.Display.Draw2dLine(
+                new PointF(exitRect.Left, barTop + 4),
+                new PointF(exitRect.Left, barTop + barHeight - 4),
+                frame,
+                1.0f);
+
+            double centerY = barTop + barHeight * 0.5 + 1.0;
+            e.Display.Draw2dText(
+                text,
+                System.Drawing.Color.Black,
+                new Point2d(barLeft + messageWidth * 0.5, centerY),
+                true,
+                textHeight,
+                "Arial");
+            e.Display.Draw2dText(
+                exitText,
+                System.Drawing.Color.Black,
+                new Point2d(exitRect.Left + exitWidth * 0.5, centerY),
+                true,
+                textHeight,
+                "Arial");
+
+            state.ExitButtonRect = exitRect;
         }
 
         private static void DrawProjectedWorldAxes(DrawEventArgs e, ProjectedViewportState state)
@@ -959,6 +1010,79 @@ namespace ParallelProjToolkit.Core
             view.Redraw();
         }
 
+        private bool TryGetChromeState(MouseCallbackEventArgs e, out RhinoView view, out ProjectedViewportState state)
+        {
+            view = e.View;
+            RhinoViewport vp = view != null ? view.ActiveViewport : null;
+            return TryGetState(vp, out state);
+        }
+
+        /// <summary>
+        /// Starts an exit-button press when a left mouse-down lands inside the cached button
+        /// rectangle, consuming the click so it cannot leak into selection or point input.
+        /// </summary>
+        private bool TryBeginExitButtonPress(MouseCallbackEventArgs e)
+        {
+            RhinoView view;
+            ProjectedViewportState state;
+            if (!TryGetChromeState(e, out view, out state) || state.ExitButtonRect.IsEmpty)
+                return false;
+
+            if (!state.ExitButtonRect.Contains(e.ViewportPoint))
+                return false;
+
+            state.ExitButtonPressed = true;
+            e.Cancel = true;
+            view.Redraw();
+            return true;
+        }
+
+        /// <summary>
+        /// Completes an exit-button press on mouse-up. The release is consumed regardless of
+        /// position because the gesture started on chrome; the projection is only cleared when
+        /// the release lands inside the button, matching standard push-button behavior.
+        /// </summary>
+        private bool TryCompleteExitButtonPress(MouseCallbackEventArgs e)
+        {
+            RhinoView view;
+            ProjectedViewportState state;
+            if (!TryGetChromeState(e, out view, out state) || !state.ExitButtonPressed)
+                return false;
+
+            state.ExitButtonPressed = false;
+            e.Cancel = true;
+            bool inside = !state.ExitButtonRect.IsEmpty && state.ExitButtonRect.Contains(e.ViewportPoint);
+            if (inside)
+            {
+                // Clearing restores the pre-projection camera snapshot, viewport name, and
+                // native grid/axis visibility, which is exactly "return to the previous view".
+                RhinoDoc doc = state.Document != null ? state.Document : RhinoDoc.ActiveDoc;
+                ProjectionController.Instance.Clear(doc, view);
+            }
+            else
+            {
+                view.Redraw();
+            }
+
+            return true;
+        }
+
+        /// <summary>Tracks passive mouse position so the exit button can show hover feedback.</summary>
+        private void UpdateExitButtonHover(MouseCallbackEventArgs e)
+        {
+            RhinoView view;
+            ProjectedViewportState state;
+            if (!TryGetChromeState(e, out view, out state))
+                return;
+
+            bool hovered = !state.ExitButtonRect.IsEmpty && state.ExitButtonRect.Contains(e.ViewportPoint);
+            if (hovered == state.ExitButtonHovered)
+                return;
+
+            state.ExitButtonHovered = hovered;
+            view.Redraw();
+        }
+
         private void BeginNavigation(MouseCallbackEventArgs e)
         {
             bool rotationCommandGesture = ProjectionNavigation.IsRotationCommandRunning()
@@ -1042,12 +1166,26 @@ namespace ParallelProjToolkit.Core
             /// <inheritdoc />
             protected override void OnMouseDown(MouseCallbackEventArgs e)
             {
+                if ((e.MouseButton & MouseButton.Left) != MouseButton.None
+                    && _owner.TryBeginExitButtonPress(e))
+                    return;
+
                 _owner.BeginNavigation(e);
+            }
+
+            /// <inheritdoc />
+            protected override void OnMouseMove(MouseCallbackEventArgs e)
+            {
+                _owner.UpdateExitButtonHover(e);
             }
 
             /// <inheritdoc />
             protected override void OnEndMouseUp(MouseCallbackEventArgs e)
             {
+                if ((e.MouseButton & MouseButton.Left) != MouseButton.None
+                    && _owner.TryCompleteExitButtonPress(e))
+                    return;
+
                 _owner.EndNavigation(e);
             }
         }
@@ -1098,6 +1236,13 @@ namespace ParallelProjToolkit.Core
             internal bool CameraIsVirtual { get; set; }
             internal bool NavigationGestureActive { get; set; }
             internal MouseButton NavigationGestureButton { get; set; }
+
+            // Visual-only warning chrome hit-testing. The exit rectangle is cached at draw
+            // time because measuring 2D text requires the display pipeline; mouse input then
+            // hit-tests the cache, so drawing and interaction can never disagree.
+            internal System.Drawing.Rectangle ExitButtonRect { get; set; } = System.Drawing.Rectangle.Empty;
+            internal bool ExitButtonHovered { get; set; }
+            internal bool ExitButtonPressed { get; set; }
 
             internal void ReplaceVirtualCamera(RhinoViewport vp)
             {

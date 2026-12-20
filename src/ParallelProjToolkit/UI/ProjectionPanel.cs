@@ -68,17 +68,29 @@ namespace ParallelProjToolkit.UI
                 },
             };
 
+            // Column headers instead of per-row inline labels: repeating "Angle°"/"Coeff" on
+            // every row costs ~90px of width and forces clipping in narrow panels.
             var grid = new TableLayout { Spacing = new Eto.Drawing.Size(6, 4) };
-            string[] axisNames = { "X (red)", "Y (green)", "Z (blue)" };
+            grid.Rows.Add(new TableRow(
+                new Label { Text = " " },
+                new Label { Text = "Angle°", VerticalAlignment = VerticalAlignment.Center },
+                new Label { Text = "Coeff", VerticalAlignment = VerticalAlignment.Center }));
+            string[] axisNames = { "X", "Y", "Z" };
+            // Color-coded single letters matching the axis editor — the "(red)"-style suffixes
+            // cost ~45px of row width and force clipping in narrow panels.
+            var axisLabelColors = new[]
+            {
+                Eto.Drawing.Color.FromArgb(0xE0, 0x30, 0x30),
+                Eto.Drawing.Color.FromArgb(0x2A, 0xA0, 0x2A),
+                Eto.Drawing.Color.FromArgb(0x30, 0x50, 0xE0),
+            };
             for (int i = 0; i < 3; i++)
             {
                 _angles[i] = new NumericStepper { MinValue = -360, MaxValue = 360, Value = i == 2 ? 0 : 90, DecimalPlaces = 6 };
                 _coeffs[i] = new NumericStepper { MinValue = 0.01, MaxValue = 10, Value = 1.0, DecimalPlaces = 6, Increment = 0.05 };
                 grid.Rows.Add(new TableRow(
-                    new Label { Text = axisNames[i], VerticalAlignment = VerticalAlignment.Center },
-                    new Label { Text = "Angle°", VerticalAlignment = VerticalAlignment.Center },
+                    new Label { Text = axisNames[i], TextColor = axisLabelColors[i], Font = new Eto.Drawing.Font(Eto.Drawing.SystemFont.Bold), VerticalAlignment = VerticalAlignment.Center },
                     _angles[i],
-                    new Label { Text = "Coeff", VerticalAlignment = VerticalAlignment.Center },
                     _coeffs[i]));
             }
 
@@ -118,7 +130,7 @@ namespace ParallelProjToolkit.UI
             // Orthogonal lock checkboxes: locked axes rotate rigidly together so orthogonal
             // pairs stay exactly orthogonal while dragging or editing angles.
             string[] lockNames = { "X", "Y", "Z" };
-            var lockLayout = new StackLayout { Orientation = Orientation.Horizontal, Spacing = 6 };
+            var lockLayout = new StackLayout { Orientation = Orientation.Horizontal, Spacing = 2 };
             lockLayout.Items.Add(new Label { Text = "Lock orthogonal:", VerticalAlignment = VerticalAlignment.Center });
             for (int i = 0; i < 3; i++)
             {
@@ -162,37 +174,41 @@ namespace ParallelProjToolkit.UI
 
             _status = new Label { Text = "No projection applied.", Wrap = WrapMode.Word };
 
+            var contentLayout = new StackLayout
+            {
+                Padding = 8,
+                Spacing = 8,
+                Items =
+                {
+                    new Label { Text = "Projection presets", Font = new Eto.Drawing.Font(Eto.Drawing.SystemFont.Bold) },
+                    presetLayout,
+                    new Label { Text = " " },
+                    new Label { Text = "Custom projection", Font = new Eto.Drawing.Font(Eto.Drawing.SystemFont.Bold) },
+                    _editor,
+                    lockLayout,
+                    _liveApply,
+                    new Label { Text = "Angles measured clockwise from vertical-up on the sheet (Z = 0° by default). Coefficient 1.0 = true length.", Wrap = WrapMode.Word },
+                    grid,
+                    applyCustom,
+                    clear,
+                    make2d,
+                    refresh,
+                    new Label { Text = " " },
+                    _status,
+                },
+            };
+            // Vertical-only scrolling: in a Scrollable the available width is infinite during
+            // measurement, so wrapping labels would otherwise report their full single-line
+            // width and force a horizontal scrollbar. Pinning the content width to 1 makes the
+            // preferred width negligible, ExpandContentWidth then stretches content to exactly
+            // the visible width, and word-wrapping labels reflow to the panel width instead of
+            // clipping (Eto issue picoe/Eto#973).
+            contentLayout.Width = 1;
             Content = new Scrollable
             {
                 ExpandContentWidth = true,
                 ExpandContentHeight = true,
-                Content = new StackLayout
-                {
-                    Padding = 8,
-                    Spacing = 8,
-                    Items =
-                    {
-                        new Label { Text = "Projection presets", Font = new Eto.Drawing.Font(Eto.Drawing.SystemFont.Bold) },
-                        presetLayout,
-                        new Label { Text = " " },
-                        new Label { Text = "Custom projection", Font = new Eto.Drawing.Font(Eto.Drawing.SystemFont.Bold) },
-                        _editor,
-                        lockLayout,
-                        _liveApply,
-                        new Label { Text = "Angles measured clockwise from vertical-up on the sheet (Z = 0° by default). Coefficient 1.0 = true length.", Wrap = WrapMode.Word },
-                        grid,
-                        new StackLayout
-                        {
-                            Orientation = Orientation.Horizontal,
-                            Spacing = 6,
-                            Items = { applyCustom, clear },
-                        },
-                        make2d,
-                        refresh,
-                        new Label { Text = " " },
-                        _status,
-                    },
-                },
+                Content = contentLayout,
             };
         }
 

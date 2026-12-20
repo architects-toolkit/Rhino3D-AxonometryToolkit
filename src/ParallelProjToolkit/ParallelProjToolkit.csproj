@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Multi-targeted Rhino plug-in (Windows + macOS):
+      net48         -> Rhino 6 SR7 / Rhino 7 (.NET Framework / Mono)
+      net7.0-windows-> Rhino 8 on Windows (.NET Core runtime)
+      net7.0        -> Rhino 8 on macOS
+      net8.0-windows-> Rhino 9 on Windows (.NET 8 runtime)
+      net8.0        -> Rhino 9 on macOS
+    Each Rhino major gets a build against its own RhinoCommon SDK, so Rhino 9 uses
+    a native .NET 8 build rather than inheriting the Rhino 8 one.
+    Eto.Forms ships inside the RhinoCommon package itself (Rhino provides it at runtime),
+    so no separate Eto reference is needed.
+  -->
+  <PropertyGroup>
+    <TargetFrameworks>net48;net7.0-windows;net7.0;net8.0-windows;net8.0</TargetFrameworks>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <TargetExt>.rhp</TargetExt>
+    <NoWarn>NU1701;NETSDK1138;NETSDK1086</NoWarn>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <GenerateResourceUsePreserializedResources>true</GenerateResourceUsePreserializedResources>
+    <Nullable>disable</Nullable>
+    <RootNamespace>ParallelProjToolkit</RootNamespace>
+    <AssemblyName>ParallelProjToolkit</AssemblyName>
+    <Title>Rhino3D View Parallel Projection Toolkit</Title>
+    <Description>Customizable parallel projections (axonometric and oblique) for Rhino viewports.</Description>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <PackageReference Include="RhinoCommon" Version="6.35.21222.17001" ExcludeAssets="runtime" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net7.0-windows' Or '$(TargetFramework)' == 'net7.0'">
+    <PackageReference Include="RhinoCommon" Version="8.0.23304.9001" ExcludeAssets="runtime" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0-windows' Or '$(TargetFramework)' == 'net8.0'">
+    <PackageReference Include="RhinoCommon" Version="9.2.26342.13001" ExcludeAssets="runtime" />
+  </ItemGroup>
+
+</Project>

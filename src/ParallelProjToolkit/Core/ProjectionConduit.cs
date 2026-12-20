@@ -535,47 +535,151 @@ namespace ParallelProjToolkit.Core
             Color zAxisColor = EffectiveGridColor(constructionPlane.GridZColor, AppearanceSettings.GridZAxisLineColor);
             ProjectedGridClipper clipper = ProjectedGridClipper.Create(e.Viewport, state.DisplayTransform);
 
+            // The projected grid must cover the visible viewport at any zoom level. A fixed
+            // document-sized grid is correct for Rhino's pinhole views but wrong for a drafting
+            // projection: zooming out would leave most of the sheet empty. The visible frustum
+            // rectangle is mapped back onto the construction plane and grid lines are generated
+            // over exactly that preimage; when zooming out makes lines denser than a few pixels
+            // the spacing is coarsened in thick-frequency steps, matching CAD drafting behavior.
+            double uMin;
+            double uMax;
+            double vMin;
+            double vMax;
+            double uScale;
+            double vScale;
+            bool hasCoverage = clipper.TryGetPlaneCoverage(
+                plane,
+                out uMin,
+                out uMax,
+                out vMin,
+                out vMax,
+                out uScale,
+                out vScale);
+
             if (showGrid)
             {
-                for (int i = -halfCount; i <= halfCount; i++)
+                if (hasCoverage)
                 {
-                    double offset = i * spacing;
-                    bool thick = thickFrequency == 1
-                        || (thickFrequency > 1 && i % thickFrequency == 0);
-                    Color color = thick ? thickColor : thinColor;
-                    float thickness = thick ? 1.5f : 1.0f;
+                    int step = thickFrequency >= 2 ? thickFrequency : 5;
+                    double adaptedSpacing = spacing;
+                    double frustumHeight = clipper.FrustumHeight;
+                    double pxPerUnit = frustumHeight > 1e-9 ? e.Viewport.Size.Height / frustumHeight : 0.0;
+                    int adaptIterations = 0;
+                    while (pxPerUnit > 0.0
+                        && adaptedSpacing * Math.Min(uScale, vScale) * pxPerUnit < 7.0
+                        && adaptIterations < 24)
+                    {
+                        adaptedSpacing *= step;
+                        adaptIterations++;
+                    }
 
-                    DrawProjectedGridLine(
-                        e,
-                        clipper,
-                        PlanePoint(plane, offset, -extent, 0.0),
-                        PlanePoint(plane, offset, extent, 0.0),
-                        color,
-                        thickness);
-                    DrawProjectedGridLine(
-                        e,
-                        clipper,
-                        PlanePoint(plane, -extent, offset, 0.0),
-                        PlanePoint(plane, extent, offset, 0.0),
-                        color,
-                        thickness);
+                    int iuMin = (int)Math.Floor(uMin / adaptedSpacing);
+                    int iuMax = (int)Math.Ceiling(uMax / adaptedSpacing);
+                    int ivMin = (int)Math.Floor(vMin / adaptedSpacing);
+                    int ivMax = (int)Math.Ceiling(vMax / adaptedSpacing);
+
+                    // Hard safety cap against pathological plane orientations: coarsen further
+                    // rather than flooding the pipeline with line segments.
+                    while ((iuMax - iuMin > 1200 || ivMax - ivMin > 1200) && adaptIterations < 32)
+                    {
+                        adaptedSpacing *= step;
+                        adaptIterations++;
+                        iuMin = (int)Math.Floor(uMin / adaptedSpacing);
+                        iuMax = (int)Math.Ceiling(uMax / adaptedSpacing);
+                        ivMin = (int)Math.Floor(vMin / adaptedSpacing);
+                        ivMax = (int)Math.Ceiling(vMax / adaptedSpacing);
+                    }
+
+                    double margin = adaptedSpacing;
+                    for (int i = iuMin; i <= iuMax; i++)
+                    {
+                        double offset = i * adaptedSpacing;
+                        bool thick = thickFrequency == 1
+                            || (thickFrequency > 1 && i % thickFrequency == 0);
+                        Color color = thick ? thickColor : thinColor;
+                        float thickness = thick ? 1.5f : 1.0f;
+                        DrawProjectedGridLine(
+                            e,
+                            clipper,
+                            PlanePoint(plane, offset, vMin - margin, 0.0),
+                            PlanePoint(plane, offset, vMax + margin, 0.0),
+                            color,
+                            thickness);
+                    }
+
+                    for (int i = ivMin; i <= ivMax; i++)
+                    {
+                        double offset = i * adaptedSpacing;
+                        bool thick = thickFrequency == 1
+                            || (thickFrequency > 1 && i % thickFrequency == 0);
+                        Color color = thick ? thickColor : thinColor;
+                        float thickness = thick ? 1.5f : 1.0f;
+                        DrawProjectedGridLine(
+                            e,
+                            clipper,
+                            PlanePoint(plane, uMin - margin, offset, 0.0),
+                            PlanePoint(plane, uMax + margin, offset, 0.0),
+                            color,
+                            thickness);
+                    }
+                }
+                else
+                {
+                    for (int i = -halfCount; i <= halfCount; i++)
+                    {
+                        double offset = i * spacing;
+                        bool thick = thickFrequency == 1
+                            || (thickFrequency > 1 && i % thickFrequency == 0);
+                        Color color = thick ? thickColor : thinColor;
+                        float thickness = thick ? 1.5f : 1.0f;
+
+                        DrawProjectedGridLine(
+                            e,
+                            clipper,
+                            PlanePoint(plane, offset, -extent, 0.0),
+                            PlanePoint(plane, offset, extent, 0.0),
+                            color,
+                            thickness);
+                        DrawProjectedGridLine(
+                            e,
+                            clipper,
+                            PlanePoint(plane, -extent, offset, 0.0),
+                            PlanePoint(plane, extent, offset, 0.0),
+                            color,
+                            thickness);
+                    }
                 }
             }
 
             if (showAxes)
             {
+                double axisSpan = extent;
+                if (hasCoverage)
+                {
+                    // Native Rhino draws construction axes as viewport-spanning lines. The
+                    // span from the plane origin past the farthest visible preimage corner is
+                    // generous on purpose; the clipper trims the lines exactly to the frustum.
+                    double centerU = (uMin + uMax) * 0.5;
+                    double centerV = (vMin + vMax) * 0.5;
+                    double du = uMax - uMin;
+                    double dv = vMax - vMin;
+                    axisSpan = Math.Sqrt(centerU * centerU + centerV * centerV)
+                        + Math.Sqrt(du * du + dv * dv)
+                        + spacing;
+                }
+
                 DrawProjectedGridLine(
                     e,
                     clipper,
-                    PlanePoint(plane, -extent, 0.0, 0.0),
-                    PlanePoint(plane, extent, 0.0, 0.0),
+                    PlanePoint(plane, -axisSpan, 0.0, 0.0),
+                    PlanePoint(plane, axisSpan, 0.0, 0.0),
                     xAxisColor,
                     1.5f);
                 DrawProjectedGridLine(
                     e,
                     clipper,
-                    PlanePoint(plane, 0.0, -extent, 0.0),
-                    PlanePoint(plane, 0.0, extent, 0.0),
+                    PlanePoint(plane, 0.0, -axisSpan, 0.0),
+                    PlanePoint(plane, 0.0, axisSpan, 0.0),
                     yAxisColor,
                     1.5f);
 
@@ -643,6 +747,12 @@ namespace ParallelProjToolkit.Core
             private double _far;
             private bool _canClip;
 
+            /// <summary>Visible frustum width in camera-plane units, or zero when unknown.</summary>
+            internal double FrustumWidth => _canClip ? _right - _left : 0.0;
+
+            /// <summary>Visible frustum height in camera-plane units, or zero when unknown.</summary>
+            internal double FrustumHeight => _canClip ? _top - _bottom : 0.0;
+
             internal static ProjectedGridClipper Create(RhinoViewport viewport, Transform displayTransform)
             {
                 ProjectedGridClipper clipper = new ProjectedGridClipper();
@@ -691,6 +801,80 @@ namespace ParallelProjToolkit.Core
                 return clipper;
             }
 
+            /// <summary>
+            /// Computes the region of a world plane whose display-transformed image covers the
+            /// visible frustum rectangle. Grid lines are generated over exactly this region so
+            /// the construction plane covers the viewport at any zoom level instead of ending
+            /// at the fixed document grid extent. Returns false when the plane is too close to
+            /// edge-on for a stable inverse map.
+            /// </summary>
+            /// <param name="plane">Construction plane in world coordinates.</param>
+            /// <param name="uMin">Minimum visible plane-x coordinate.</param>
+            /// <param name="uMax">Maximum visible plane-x coordinate.</param>
+            /// <param name="vMin">Minimum visible plane-y coordinate.</param>
+            /// <param name="vMax">Maximum visible plane-y coordinate.</param>
+            /// <param name="uScale">Camera-plane units per plane-x unit, for pitch estimation.</param>
+            /// <param name="vScale">Camera-plane units per plane-y unit, for pitch estimation.</param>
+            internal bool TryGetPlaneCoverage(
+                Plane plane,
+                out double uMin,
+                out double uMax,
+                out double vMin,
+                out double vMax,
+                out double uScale,
+                out double vScale)
+            {
+                uMin = uMax = vMin = vMax = uScale = vScale = 0.0;
+                if (!_canClip)
+                    return false;
+
+                Vector3d du = _displayTransform * plane.XAxis;
+                Vector3d dv = _displayTransform * plane.YAxis;
+                Point3d originImage = _displayTransform * plane.Origin;
+
+                double a = du * _x;
+                double b = dv * _x;
+                double c = du * _y;
+                double d = dv * _y;
+                uScale = Math.Sqrt(a * a + c * c);
+                vScale = Math.Sqrt(b * b + d * d);
+                if (uScale < 1e-12 || vScale < 1e-12)
+                    return false;
+
+                // Scale-invariant conditioning: the determinant ratio is independent of zoom,
+                // so this only rejects genuinely near-edge-on plane orientations.
+                double det = a * d - b * c;
+                if (Math.Abs(det) < 1e-9 * uScale * vScale)
+                    return false;
+
+                Vector3d originDelta = originImage - _origin;
+                double ox = originDelta * _x;
+                double oy = originDelta * _y;
+
+                uMin = double.MaxValue;
+                uMax = double.MinValue;
+                vMin = double.MaxValue;
+                vMax = double.MinValue;
+                for (int corner = 0; corner < 4; corner++)
+                {
+                    double cx = (corner & 1) == 0 ? _left : _right;
+                    double cy = (corner & 2) == 0 ? _bottom : _top;
+                    double dx = cx - ox;
+                    double dy = cy - oy;
+                    double u = (d * dx - b * dy) / det;
+                    double v = (-c * dx + a * dy) / det;
+                    if (!IsFinite(u) || !IsFinite(v))
+                        return false;
+
+                    uMin = Math.Min(uMin, u);
+                    uMax = Math.Max(uMax, u);
+                    vMin = Math.Min(vMin, v);
+                    vMax = Math.Max(vMax, v);
+                }
+
+                return true;
+            }
+
             internal bool TryClip(
                 Point3d from,
                 Point3d to,
@@ -717,7 +901,6 @@ namespace ParallelProjToolkit.Core
                 double end = 1.0;
                 if (!ClipAxis(ax, bx - ax, _left, _right, ref start, ref end)
                     || !ClipAxis(ay, by - ay, _bottom, _top, ref start, ref end)
-                    || !ClipAxis(az, bz - az, _near, _far, ref start, ref end)
                     || end - start < 1e-9)
                     return false;
 
@@ -727,6 +910,25 @@ namespace ParallelProjToolkit.Core
                 double dx = ax + (bx - ax) * end;
                 double dy = ay + (by - ay) * end;
                 double dz = az + (bz - az) * end;
+
+                // The construction plane extends far beyond the depth range the parked frustum
+                // allocates for the model, so clipping depth would crop coverage to a band —
+                // the artifact is zoom-invariant because every depth quantity scales with the
+                // virtual zoom. Instead of clipping, compress endpoint depths toward the
+                // frustum center just enough to fit. The projection's depth row does not
+                // affect screen positions at all, so the lines render pixel-identical xy
+                // coverage; only z-buffer ordering is approximated, and endpoints inside the
+                // depth range (the region near the model, where occlusion against objects
+                // actually matters) keep their exact depths.
+                double center = (_near + _far) * 0.5;
+                double half = (_far - _near) * 0.5 * 0.96;
+                double maxDeviation = Math.Max(Math.Abs(cz - center), Math.Abs(dz - center));
+                if (maxDeviation > half && maxDeviation > 1e-12)
+                {
+                    double scale = half / maxDeviation;
+                    cz = center + (cz - center) * scale;
+                    dz = center + (dz - center) * scale;
+                }
 
                 Point3d clippedDisplayFrom = FromCameraCoordinates(cx, cy, cz);
                 Point3d clippedDisplayTo = FromCameraCoordinates(dx, dy, dz);

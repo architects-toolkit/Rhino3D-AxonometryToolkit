@@ -1,8 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    Pure-math tests. The projection math core (Matrix4/ProjectionMath) is plain managed
-    code with no RhinoCommon dependency, so tests run without a Rhino installation.
+    Pure-math tests. The projection math/spec core (Matrix4, ProjectionMath, and
+    ProjectionPreset) is plain managed code with no RhinoCommon dependency, so tests run
+    without a Rhino installation.
     The sources are linked in directly rather than referencing the plug-in assembly,
     which cannot load outside Rhino.
   -->
@@ -13,8 +14,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\..\src\ParallelProjToolkit\Core\AxisOrthogonalityLock.cs" Link="Core\AxisOrthogonalityLock.cs" />
     <Compile Include="..\..\src\ParallelProjToolkit\Core\Matrix4.cs" Link="Core\Matrix4.cs" />
     <Compile Include="..\..\src\ParallelProjToolkit\Core\ProjectionMath.cs" Link="Core\ProjectionMath.cs" />
+    <Compile Include="..\..\src\ParallelProjToolkit\Core\ProjectionPreset.cs" Link="Core\ProjectionPreset.cs" />
   </ItemGroup>
 
   <ItemGroup>

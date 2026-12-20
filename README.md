@@ -1,10 +1,11 @@
 # Rhino3D View Parallel Projection Toolkit
 
-A Rhino plug-in that renders viewports in customizable parallel projections: axonometric (isometric, dimetric, trimetric) and oblique (cavalier, cabinet, military, DIN-5, Egyptian, and fully user-defined).
+A Rhino plug-in that renders viewports in customizable parallel projections: orthographic (isometric, dimetric, trimetric, DIN-5) and oblique (cavalier, cabinet, military, Hejduk, and fully user-defined).
 
 - Preset buttons for common named projections applied to the active viewport.
-- An interactive side panel with draggable 2D axis indicators (X red, Y green, Z blue), numeric angle input (measured from vertical, Z = 0° by default), and a per-axis reduction coefficient.
+- An interactive side panel with draggable 2D axis indicators (X red, Y green, Z blue), numeric angle input (measured from vertical, Z = 0° by default), a per-axis reduction coefficient, and orthogonal axis locking: locked axes rotate rigidly together so sheet-orthogonal pairs (the undistorted plane of cavalier/cabinet/military/Hejduk-style projections) stay exactly 90° apart while editing.
 - Non-destructive: geometry is never modified; the projection is applied visually to the viewport.
+- Orthographic presets use a real parallel camera, so the viewport stays fully modelable. True oblique projections cannot be represented by any camera: those viewports are visual-only previews (yellow border plus a warning bar with an exit button that restores the previous view) with projected grid and axes, and orbit input is converted to pan so the projection orientation stays fixed.
 
 ## Status
 

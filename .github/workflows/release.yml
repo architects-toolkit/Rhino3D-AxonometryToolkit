@@ -50,6 +50,10 @@ jobs:
       - uses: changesets/action/version@v2.2.0
         with:
           script: pnpm run version:packages
+        env:
+          # @changesets/changelog-github requires a token at version time to
+          # resolve commit/PR/author metadata for the generated changelog.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   publish:
     needs: select-mode

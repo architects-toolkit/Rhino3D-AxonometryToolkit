@@ -12,6 +12,7 @@
   "baseBranch": "main",
   "changedFilePatterns": ["**"],
   "format": "auto",
+  "privatePackages": { "version": true, "tag": true },
   "updateInternalDependencies": "patch",
   "ignore": []
 }

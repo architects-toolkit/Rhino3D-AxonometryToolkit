@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1
+
+### Patch Changes
+
+- [#16](https://github.com/architects-toolkit/Rhino3D-AxonometryToolkit/pull/16) [`c971e72`](https://github.com/architects-toolkit/Rhino3D-AxonometryToolkit/commit/c971e72cad3c3c73a27676d0ca5fa27548537d27) Thanks [@devin-ai-integration](https://github.com/apps/devin-ai-integration)! - Fix release automation so generated version tags can be pushed when publishing a GitHub release.
+
 ## 0.1.0
 
 ### Minor Changes

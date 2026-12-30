@@ -82,6 +82,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           pnpm changeset tag
+          gh auth setup-git
           git push --tags
           VERSION=$(node -p "require('./package.json').version")
           gh release create "v$VERSION" --title "v$VERSION" --generate-notes || gh release view "v$VERSION"
